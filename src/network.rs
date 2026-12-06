@@ -1,3 +1,4 @@
+#[cfg(not(windows))]
 use if_addrs::{IfAddr, IfOperStatus};
 use std::{fmt, net::Ipv4Addr};
 
@@ -62,6 +63,15 @@ fn is_thunderbolt(name: &str) -> bool {
     name.contains("thunderbolt") || name.contains("usb4") || name.contains("usb 4")
 }
 
+fn prefix_mask(prefix: u8) -> Ipv4Addr {
+    Ipv4Addr::from(
+        u32::MAX
+            .checked_shl(32u32.saturating_sub(u32::from(prefix)))
+            .unwrap_or(0),
+    )
+}
+
+#[cfg(not(windows))]
 fn from_interfaces(interfaces: Vec<if_addrs::Interface>) -> Vec<Adapter> {
     let mut list = Vec::new();
     for interface in interfaces {
@@ -77,16 +87,8 @@ fn from_interfaces(interfaces: Vec<if_addrs::Interface>) -> Vec<Adapter> {
             adapter.address = ip.ip;
             // Windows can return a host-route prefix before the subnet prefix.
             // Use the unicast address's on-link prefix for neighbor discovery.
-            adapter.mask = Ipv4Addr::from(
-                u32::MAX
-                    .checked_shl(32u32.saturating_sub(u32::from(ip.prefixlen)))
-                    .unwrap_or(0),
-            );
+            adapter.mask = prefix_mask(ip.prefixlen);
             adapter.preferred = interface.oper_status == IfOperStatus::Up;
-            #[cfg(windows)]
-            {
-                adapter.index = interface.index;
-            }
         }
         if !list.iter().any(|entry: &Adapter| {
             entry.same_interface(&adapter) && entry.address == adapter.address
@@ -107,7 +109,22 @@ fn from_interfaces(interfaces: Vec<if_addrs::Interface>) -> Vec<Adapter> {
 }
 
 pub fn adapters() -> Vec<Adapter> {
+    #[cfg(not(windows))]
     let mut list = from_interfaces(if_addrs::get_if_addrs().unwrap_or_default());
+    #[cfg(windows)]
+    let mut list = crate::windows::ipv4_interfaces()
+        .into_iter()
+        .filter(|(_, _, _, address, _)| !address.is_unspecified() && !address.is_loopback())
+        .map(|(index, alias, description, address, prefix)| Adapter {
+            label: (!is_thunderbolt(&alias) && is_thunderbolt(&description))
+                .then(|| format!("{alias} · {description}")),
+            name: alias,
+            address,
+            mask: prefix_mask(prefix),
+            preferred: true,
+            index: Some(index),
+        })
+        .collect::<Vec<_>>();
     #[cfg(windows)]
     for (index, alias, description) in crate::windows::network_interfaces() {
         if !is_thunderbolt(&alias) && !is_thunderbolt(&description) {
@@ -174,6 +191,7 @@ pub fn adapters() -> Vec<Adapter> {
         }
     }
     sort_visible_adapters(&mut list);
+    list.dedup();
     list.push(Adapter {
         address: Ipv4Addr::LOCALHOST,
         ..Adapter::without_ipv4("Loopback".into())
@@ -296,9 +314,12 @@ pub fn viewer_candidates(adapter: &Adapter) -> Vec<Ipv4Addr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(windows))]
     use if_addrs::{Ifv4Addr, Ifv6Addr, Interface};
+    #[cfg(not(windows))]
     use std::net::Ipv6Addr;
 
+    #[cfg(not(windows))]
     fn interface(name: &str, addr: IfAddr, status: IfOperStatus) -> Interface {
         Interface {
             name: name.into(),
@@ -306,11 +327,10 @@ mod tests {
             index: Some(12),
             oper_status: status,
             is_p2p: false,
-            #[cfg(windows)]
-            adapter_name: name.into(),
         }
     }
 
+    #[cfg(not(windows))]
     #[test]
     fn keeps_addressed_thunderbolt_when_link_status_is_unknown() {
         let address = Ipv4Addr::new(169, 254, 44, 8);

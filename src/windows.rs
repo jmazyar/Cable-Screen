@@ -143,6 +143,12 @@ pub fn network_interfaces() -> Vec<(u32, String, String)> {
         let rows = std::slice::from_raw_parts(first, (*table).NumEntries as usize);
         let interfaces = rows
             .iter()
+            .filter(|row| {
+                use windows_sys::Win32::NetworkManagement::Ndis::MediaConnectStateConnected;
+                // FilterInterface is bit 1 in MIB_IF_ROW2.InterfaceAndOperStatusFlags.
+                row.InterfaceAndOperStatusFlags._bitfield & 0b10 == 0
+                    && row.MediaConnectState == MediaConnectStateConnected
+            })
             .map(|row| {
                 (
                     row.InterfaceIndex,
@@ -154,6 +160,88 @@ pub fn network_interfaces() -> Vec<(u32, String, String)> {
         FreeMibTable(table.cast());
         interfaces
     }
+}
+
+pub fn ipv4_interfaces() -> Vec<(u32, String, String, Ipv4Addr, u8)> {
+    use windows_sys::Win32::{
+        Foundation::ERROR_BUFFER_OVERFLOW,
+        NetworkManagement::{
+            IpHelper::{
+                GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
+                GetAdaptersAddresses, IF_TYPE_SOFTWARE_LOOPBACK, IP_ADAPTER_ADDRESSES_LH,
+            },
+            Ndis::IfOperStatusUp,
+        },
+        Networking::WinSock::{IpDadStateDeprecated, SOCKADDR_IN},
+    };
+
+    fn decode(value: *const u16) -> String {
+        if value.is_null() {
+            return String::new();
+        }
+        unsafe {
+            let len = (0..).take_while(|&offset| *value.add(offset) != 0).count();
+            String::from_utf16_lossy(std::slice::from_raw_parts(value, len))
+        }
+    }
+
+    let mut size = 15_000;
+    for _ in 0..3 {
+        let mut buffer = vec![0u64; (size as usize).div_ceil(size_of::<u64>())];
+        let first = buffer.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
+        let status = unsafe {
+            GetAdaptersAddresses(
+                u32::from(AF_INET),
+                GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER,
+                null(),
+                first,
+                &mut size,
+            )
+        };
+        if status == ERROR_BUFFER_OVERFLOW {
+            continue;
+        }
+        if status != 0 {
+            break;
+        }
+        let mut interfaces = Vec::new();
+        let mut current = first;
+        unsafe {
+            while let Some(adapter) = current.as_ref() {
+                current = adapter.Next;
+                if adapter.OperStatus != IfOperStatusUp
+                    || adapter.IfType == IF_TYPE_SOFTWARE_LOOPBACK
+                {
+                    continue;
+                }
+                let name = decode(adapter.FriendlyName);
+                let description = decode(adapter.Description);
+                let index = adapter.Anonymous1.Anonymous.IfIndex;
+                let mut next = adapter.FirstUnicastAddress;
+                while let Some(entry) = next.as_ref() {
+                    next = entry.Next;
+                    let socket = entry.Address.lpSockaddr;
+                    if socket.is_null()
+                        || (*socket).sa_family != AF_INET
+                        || entry.Address.iSockaddrLength < size_of::<SOCKADDR_IN>() as i32
+                        || entry.DadState < IpDadStateDeprecated
+                    {
+                        continue;
+                    }
+                    let address = (*socket.cast::<SOCKADDR_IN>()).sin_addr.S_un.S_addr;
+                    interfaces.push((
+                        index,
+                        name.clone(),
+                        description.clone(),
+                        Ipv4Addr::from(address.to_ne_bytes()),
+                        entry.OnLinkPrefixLength,
+                    ));
+                }
+            }
+        }
+        return interfaces;
+    }
+    Vec::new()
 }
 
 pub fn neighbors(index: u32) -> Vec<Ipv4Addr> {
