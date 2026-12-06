@@ -47,6 +47,7 @@ jobs:
             ${{ matrix.prefix }}-meson
             ${{ matrix.prefix }}-pkgconf
             ${{ matrix.prefix }}-gdk-pixbuf2
+            ${{ matrix.prefix }}-glib-networking
             ${{ matrix.prefix }}-nghttp2
             ${{ matrix.prefix }}-libpsl
             ${{ matrix.prefix }}-sqlite

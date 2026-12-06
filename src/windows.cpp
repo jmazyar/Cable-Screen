@@ -2,7 +2,9 @@
 #include <glib.h>
 #include <gio/gio.h>
 #include <audioclient.h>
+#include <functiondiscoverykeys_devpkey.h>
 #include <mmdeviceapi.h>
+#include <propsys.h>
 #include <shellapi.h>
 #include <nlohmann/json.hpp>
 
@@ -13,6 +15,7 @@
 #include <chrono>
 #include <cmath>
 #include <cwctype>
+#include <future>
 #include <mutex>
 #include <stdexcept>
 #include <string_view>
@@ -156,7 +159,8 @@ void check(HRESULT result, const char *description)
         throw std::runtime_error(description);
 }
 
-void capture_audio(const std::atomic<bool> &running, const AudioFrame &publish)
+void capture_audio(const std::atomic<bool> &running, const AudioFrame &publish,
+                   const std::string &device_id)
 {
     using namespace std::chrono;
     ComApartment apartment;
@@ -167,8 +171,14 @@ void capture_audio(const std::atomic<bool> &running, const AudioFrame &publish)
     ComPointer<IAudioCaptureClient> capture;
     check(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
         __uuidof(IMMDeviceEnumerator), enumerator.out()), "Cannot enumerate Windows audio devices.");
-    check(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device.value),
-        "The Windows default playback device is unavailable.");
+    if (device_id.empty()) {
+        check(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device.value),
+            "The Windows default playback device is unavailable.");
+    } else {
+        const auto id = wide(device_id);
+        check(enumerator->GetDevice(id.c_str(), &device.value),
+            "The selected Windows playback device is unavailable.");
+    }
     check(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, client.out()),
         "Cannot open the Windows playback endpoint.");
 
@@ -443,9 +453,10 @@ public:
             }
         });
         if (options.audio) {
-            audio_ = std::thread([this, audio = std::move(audio), error = std::move(audio_error)] {
+            audio_ = std::thread([this, audio = std::move(audio), error = std::move(audio_error),
+                                  device_id = options.audio_device_id] {
                 try {
-                    capture_audio(running_, audio);
+                    capture_audio(running_, audio, device_id);
                 } catch (const std::exception &detail) {
                     error(detail.what());
                 }
@@ -574,6 +585,48 @@ std::vector<MonitorInfo> displays()
         return TRUE;
     }, reinterpret_cast<LPARAM>(&result));
     return result;
+}
+
+std::vector<AudioDevice> audio_devices()
+{
+    std::packaged_task<std::vector<AudioDevice>()> enumerate([] {
+        ComApartment apartment;
+        check(apartment.result, "Cannot initialize Windows audio.");
+        ComPointer<IMMDeviceEnumerator> enumerator;
+        ComPointer<IMMDeviceCollection> collection;
+        check(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+            __uuidof(IMMDeviceEnumerator), enumerator.out()), "Cannot enumerate Windows audio devices.");
+        check(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &collection.value),
+            "Cannot list Windows playback devices.");
+        UINT count = 0;
+        check(collection->GetCount(&count), "Cannot count Windows playback devices.");
+        std::vector<AudioDevice> result{{"Default playback device", ""}};
+        for (UINT index = 0; index < count; ++index) {
+            ComPointer<IMMDevice> device;
+            check(collection->Item(index, &device.value), "Cannot read a Windows playback device.");
+            LPWSTR raw_id = nullptr;
+            check(device->GetId(&raw_id), "Cannot read a Windows playback device ID.");
+            std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> id(raw_id, CoTaskMemFree);
+            ComPointer<IPropertyStore> properties;
+            check(device->OpenPropertyStore(STGM_READ, &properties.value),
+                "Cannot read Windows playback device properties.");
+            PROPVARIANT value;
+            PropVariantInit(&value);
+            const auto property_result = properties->GetValue(PKEY_Device_FriendlyName, &value);
+            if (FAILED(property_result)) {
+                PropVariantClear(&value);
+                check(property_result, "Cannot read a Windows playback device name.");
+            }
+            const auto name = value.vt == VT_LPWSTR && value.pwszVal
+                ? utf8(value.pwszVal) : utf8(id.get());
+            PropVariantClear(&value);
+            result.push_back({name, utf8(id.get())});
+        }
+        return result;
+    });
+    auto result = enumerate.get_future();
+    std::thread(std::move(enumerate)).join();
+    return result.get();
 }
 
 void initialize_desktop()

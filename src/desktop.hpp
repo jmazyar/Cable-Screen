@@ -19,6 +19,9 @@ struct MonitorInfo {
 struct Options {
     std::string bind = "127.0.0.1";
     std::string viewer = "127.0.0.1";
+    std::string tls_certificate;
+    std::string tls_private_key;
+    std::string audio_device_id;
     unsigned port = 8765;
     int monitor = 0;
     int width = 2560, height = 1600, fps = 30, quality = 90;
@@ -30,6 +33,11 @@ struct Adapter {
     std::string address;
     std::uint32_t netmask = 0;
     unsigned index = 0;
+};
+
+struct AudioDevice {
+    std::string name;
+    std::string id;
 };
 
 using VideoFrame = std::function<void(GdkPixbuf *)>;
@@ -47,6 +55,7 @@ std::unique_ptr<Desktop> make_desktop();
 std::vector<MonitorInfo> displays();
 std::vector<Adapter> adapters();
 std::vector<std::string> viewer_candidates(const Adapter &);
+std::vector<AudioDevice> audio_devices();
 MonitorInfo choose_display(const Options &, const std::vector<MonitorInfo> &);
 std::string random_token();
 GBytes *encode_frame(GdkPixbuf *, const Options &);

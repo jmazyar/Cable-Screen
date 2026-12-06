@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
 #include <stdexcept>
 #include <utility>
 
@@ -20,7 +21,8 @@ public:
                  options.input ? Server::Input([this](auto bytes, auto size) {
                      auto frame = video.read();
                      return frame.sequence && frame.error.empty() && desktop->input(bytes, size);
-                 }) : Server::Input{}, options.input ? random_token() : "")
+                 }) : Server::Input{}, options.input ? random_token() : "",
+                 options.tls_certificate, options.tls_private_key)
     {
         server.listen(options.bind, options.viewer, options.port);
         desktop->start(options, [this, options](GdkPixbuf *image) {
@@ -56,6 +58,7 @@ struct WindowState {
 
     slint::ComponentHandle<MainWindow> ui;
     std::vector<Adapter> addresses;
+    std::vector<AudioDevice> audio_devices;
     std::vector<MonitorInfo> monitors;
     std::unique_ptr<Session> session;
     slint::Timer timer;
@@ -127,6 +130,25 @@ void refresh(WindowState &state, bool suggest = false)
         state.ui->set_adapter_index(0);
     state.refreshing_adapters = false;
 
+    std::string audio_error;
+    const auto selected_audio = state.ui->get_audio_device_index();
+    const std::string previous_audio_id = selected_audio >= 0
+        && static_cast<size_t>(selected_audio) < state.audio_devices.size()
+        ? state.audio_devices[static_cast<size_t>(selected_audio)].id : "";
+    try {
+        state.audio_devices = audio_devices();
+        std::vector<std::string> audio_items;
+        for (const auto &device : state.audio_devices)
+            audio_items.push_back(device.name);
+        state.ui->set_audio_device_items(model_from(audio_items));
+        auto selected = std::find_if(state.audio_devices.begin(), state.audio_devices.end(),
+            [&](const AudioDevice &device) { return device.id == previous_audio_id; });
+        state.ui->set_audio_device_index(selected == state.audio_devices.end()
+            ? 0 : static_cast<int>(selected - state.audio_devices.begin()));
+    } catch (const std::exception &error) {
+        audio_error = std::string("Could not refresh playback devices. ") + error.what();
+    }
+
     state.monitors = displays();
     std::vector<std::string> monitor_items{"Automatic"};
     for (const auto &display : state.monitors) {
@@ -137,7 +159,9 @@ void refresh(WindowState &state, bool suggest = false)
     state.ui->set_monitor_items(model_from(monitor_items));
     state.ui->set_monitor_index(0);
 
-    if (suggest)
+    if (!audio_error.empty())
+        status(state, audio_error);
+    else if (suggest)
         discover(state);
 }
 
@@ -147,6 +171,7 @@ void stop(WindowState &state)
     state.session.reset();
     state.has_frame = false;
     state.ui->set_viewer_url("");
+    state.ui->set_native_url("");
     state.ui->set_running(false);
     status(state, "Host stopped.");
 }
@@ -181,7 +206,12 @@ void start(WindowState &state)
     case 2: options.quality = 95; break;
     }
     options.audio = state.ui->get_audio_enabled();
+    const auto audio_device = state.ui->get_audio_device_index();
+    if (audio_device >= 0 && static_cast<size_t>(audio_device) < state.audio_devices.size())
+        options.audio_device_id = state.audio_devices[static_cast<size_t>(audio_device)].id;
     options.input = state.ui->get_input_enabled();
+    options.tls_certificate = std::string(state.ui->get_tls_certificate_path());
+    options.tls_private_key = std::string(state.ui->get_tls_private_key_path());
 
     try {
         state.session = std::make_unique<Session>(options);
@@ -190,6 +220,7 @@ void start(WindowState &state)
         return;
     }
     state.ui->set_viewer_url(slint::SharedString(state.session->server.url() + "/"));
+    state.ui->set_native_url(slint::SharedString(state.session->server.native_url() + "/"));
     state.ui->set_running(true);
     status(state, "Waiting for screen capture...");
     state.timer.start(slint::TimerMode::Repeated, std::chrono::milliseconds(250), [&state] {
@@ -335,7 +366,7 @@ int command_line(int argc, char **argv)
     gint port = options.port;
     gboolean mirror = FALSE, extended = FALSE, virtual_display = FALSE, audio = FALSE, input = FALSE;
     gboolean list = FALSE, version = FALSE;
-    gchar *driver = nullptr, *inf = nullptr;
+    gchar *driver = nullptr, *inf = nullptr, *tls_certificate = nullptr, *tls_private_key = nullptr;
     GOptionEntry entries[] = {
         {"bind", 0, 0, G_OPTION_ARG_STRING, &bind, "Host IPv4 address", "IP"},
         {"viewer-ip", 0, 0, G_OPTION_ARG_STRING, &viewer, "Allowed viewer IPv4 address", "IP"},
@@ -350,6 +381,8 @@ int command_line(int argc, char **argv)
         {"virtual-display", 0, 0, G_OPTION_ARG_NONE, &virtual_display, "Use the CableScreen driver", nullptr},
         {"audio", 0, 0, G_OPTION_ARG_NONE, &audio, "Stream Windows playback audio", nullptr},
         {"input", 0, 0, G_OPTION_ARG_NONE, &input, "Allow remote keyboard and mouse", nullptr},
+        {"tls-cert", 0, 0, G_OPTION_ARG_FILENAME, &tls_certificate, "TLS certificate in PEM format", "PATH"},
+        {"tls-key", 0, 0, G_OPTION_ARG_FILENAME, &tls_private_key, "TLS private key in PEM format", "PATH"},
         {"driver", 0, 0, G_OPTION_ARG_STRING, &driver, "Manage the Windows driver (Install or Remove)", "ACTION"},
         {"inf", 0, 0, G_OPTION_ARG_FILENAME, &inf, "Path to signed driver INF", "PATH"},
         {"list-monitors", 0, 0, G_OPTION_ARG_NONE, &list, "List available displays", nullptr},
@@ -369,8 +402,12 @@ int command_line(int argc, char **argv)
     g_free(bind);
     g_free(viewer);
     std::string driver_action = driver ? driver : "", inf_path = inf ? inf : "";
+    options.tls_certificate = tls_certificate ? tls_certificate : "";
+    options.tls_private_key = tls_private_key ? tls_private_key : "";
     g_free(driver);
     g_free(inf);
+    g_free(tls_certificate);
+    g_free(tls_private_key);
     if (!parsed) {
         std::string message = error->message;
         g_error_free(error);
@@ -400,6 +437,10 @@ int command_line(int argc, char **argv)
         throw std::runtime_error("Invalid port, FPS, monitor, resolution or JPEG quality.");
     if (options.bind != "127.0.0.1" && !viewer_given)
         throw std::runtime_error("Specify the viewer IPv4 address with --viewer-ip.");
+    if (options.tls_certificate.empty() != options.tls_private_key.empty())
+        throw std::runtime_error("Specify both --tls-cert and --tls-key.");
+    if (!options.tls_certificate.empty() && port == 65535)
+        throw std::runtime_error("HTTPS needs the next port for native viewers; choose a port below 65535.");
     options.port = port;
     options.extended = extended || virtual_display;
     options.virtual_display = virtual_display;
@@ -407,6 +448,8 @@ int command_line(int argc, char **argv)
     options.input = input;
     Session session(options);
     g_print("Open %s/ in your browser.\n", session.server.url().c_str());
+    if (session.server.native_url() != session.server.url())
+        g_print("Open %s/ in the native viewer.\n", session.server.native_url().c_str());
     std::fflush(stdout);
     auto *loop = g_main_loop_new(nullptr, FALSE);
     struct Monitor { Session *session; GMainLoop *loop; bool failed = false; } monitor{&session, loop};
@@ -498,6 +541,22 @@ int run_gui()
     ui->run();
     return 0;
 }
+
+void configure_gio_module_dir()
+{
+    std::wstring executable(32768, L'\0');
+    const auto length = GetModuleFileNameW(nullptr, executable.data(),
+        static_cast<DWORD>(executable.size()));
+    if (!length || length >= executable.size())
+        throw std::runtime_error("Cannot locate the CableScreen executable.");
+    executable.resize(length);
+    auto module_dir = std::filesystem::path(executable).parent_path()
+        / L"gio" / L"modules";
+    if (!std::filesystem::exists(module_dir / L"giomodule.cache"))
+        return;
+    if (!SetEnvironmentVariableW(L"GIO_MODULE_DIR", module_dir.c_str()))
+        throw std::runtime_error("Cannot configure the bundled GIO TLS backend.");
+}
 }
 
 int main(int argc, char **argv)
@@ -509,8 +568,9 @@ int main(int argc, char **argv)
             freopen_s(&stream, "CONOUT$", "w", stderr);
         }
     }
-    initialize_desktop();
     try {
+        configure_gio_module_dir();
+        initialize_desktop();
         if (argc > 1)
             return command_line(argc, argv);
         return run_gui();

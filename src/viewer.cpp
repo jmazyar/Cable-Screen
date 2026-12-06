@@ -22,7 +22,143 @@
 #include <thread>
 #include <utility>
 
+#if defined(__ANDROID__)
+#include <jni.h>
+#elif defined(__APPLE__)
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/pwr_mgt/IOPMLib.h>
+#elif defined(__linux__)
+#include <gio/gio.h>
+#endif
+
 namespace {
+#if defined(__ANDROID__)
+JavaVM *android_vm = nullptr;
+jclass android_activity_class = nullptr;
+jmethodID android_keep_screen_on = nullptr;
+#endif
+
+class KeepAwake {
+public:
+    ~KeepAwake() { stop(); }
+
+    bool start(std::string &error)
+    {
+        stop();
+#if defined(__ANDROID__)
+        if (!android_vm || !android_activity_class || !android_keep_screen_on) {
+            error = "Android screen-awake support is unavailable.";
+            return false;
+        }
+        JNIEnv *env = nullptr;
+        bool attached = false;
+        const auto state = android_vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6);
+        if (state == JNI_EDETACHED) {
+            if (android_vm->AttachCurrentThread(&env, nullptr) != JNI_OK) {
+                error = "Cannot attach to the Android activity.";
+                return false;
+            }
+            attached = true;
+        } else if (state != JNI_OK) {
+            error = "Cannot access the Android activity.";
+            return false;
+        }
+        const auto available = env->CallStaticBooleanMethod(
+            android_activity_class, android_keep_screen_on, JNI_TRUE);
+        const bool failed = env->ExceptionCheck();
+        if (failed)
+            env->ExceptionClear();
+        if (attached)
+            android_vm->DetachCurrentThread();
+        if (failed || available != JNI_TRUE) {
+            error = "The Android activity is unavailable.";
+            return false;
+        }
+        active_ = true;
+        return true;
+#elif defined(__APPLE__)
+        const auto result = IOPMAssertionCreateWithName(kIOPMAssertionTypeNoDisplaySleep,
+            kIOPMAssertionLevelOn, CFSTR("CableScreen Viewer connected"), &assertion_);
+        if (result != kIOReturnSuccess) {
+            error = "macOS could not prevent display sleep.";
+            return false;
+        }
+        active_ = true;
+        return true;
+#elif defined(__linux__)
+        GError *failure = nullptr;
+        bus_ = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &failure);
+        if (!bus_) {
+            error = failure ? failure->message : "Cannot access the desktop session bus.";
+            g_clear_error(&failure);
+            return false;
+        }
+        auto *reply = g_dbus_connection_call_sync(bus_, "org.freedesktop.ScreenSaver",
+            "/org/freedesktop/ScreenSaver", "org.freedesktop.ScreenSaver", "Inhibit",
+            g_variant_new("(ss)", "CableScreen Viewer", "Connected to a host"),
+            G_VARIANT_TYPE("(u)"), G_DBUS_CALL_FLAGS_NONE, 3000, nullptr, &failure);
+        if (!reply) {
+            error = failure ? failure->message : "The desktop does not support screen inhibition.";
+            g_clear_error(&failure);
+            g_clear_object(&bus_);
+            return false;
+        }
+        g_variant_get(reply, "(u)", &cookie_);
+        g_variant_unref(reply);
+        active_ = true;
+        return true;
+#else
+        error = "Screen-awake support is unavailable on this platform.";
+        return false;
+#endif
+    }
+
+    void stop()
+    {
+        if (!active_)
+            return;
+#if defined(__ANDROID__)
+        JNIEnv *env = nullptr;
+        bool attached = false;
+        if (android_vm && android_vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) == JNI_EDETACHED
+            && android_vm->AttachCurrentThread(&env, nullptr) == JNI_OK)
+            attached = true;
+        if (env && android_activity_class && android_keep_screen_on)
+            env->CallStaticBooleanMethod(android_activity_class, android_keep_screen_on, JNI_FALSE);
+        if (env && env->ExceptionCheck())
+            env->ExceptionClear();
+        if (attached)
+            android_vm->DetachCurrentThread();
+#elif defined(__APPLE__)
+        IOPMAssertionRelease(assertion_);
+        assertion_ = kIOPMNullAssertionID;
+#elif defined(__linux__)
+        if (bus_) {
+            GError *failure = nullptr;
+            auto *reply = g_dbus_connection_call_sync(bus_, "org.freedesktop.ScreenSaver",
+                "/org/freedesktop/ScreenSaver", "org.freedesktop.ScreenSaver", "UnInhibit",
+                g_variant_new("(u)", cookie_), nullptr, G_DBUS_CALL_FLAGS_NONE, 3000, nullptr, &failure);
+            if (reply)
+                g_variant_unref(reply);
+            g_clear_error(&failure);
+            g_clear_object(&bus_);
+            cookie_ = 0;
+        }
+#endif
+        active_ = false;
+    }
+
+private:
+    bool active_ = false;
+#if defined(__ANDROID__)
+#elif defined(__APPLE__)
+    IOPMAssertionID assertion_ = kIOPMNullAssertionID;
+#elif defined(__linux__)
+    GDBusConnection *bus_ = nullptr;
+    guint cookie_ = 0;
+#endif
+};
+
 struct Endpoint {
     std::string host;
     int port = 8765;
@@ -384,6 +520,7 @@ void run_viewer()
     auto ui = ViewerWindow::create();
     Viewer viewer;
     AudioOutput audio;
+    KeepAwake keep_awake;
     std::optional<Endpoint> connected;
     ui->set_audio_outputs(audio.names());
     slint::Timer timer;
@@ -395,16 +532,21 @@ void run_viewer()
         }
         viewer.connect(*endpoint);
         connected = endpoint;
+        std::string wake_error;
+        ui->set_wake_status(keep_awake.start(wake_error)
+            ? "" : "Could not keep the screen awake: " + wake_error);
         ui->set_frame(slint::Image{});
         ui->set_connected(true);
         ui->set_status("Connecting…");
     });
     ui->on_disconnect([&] {
+        keep_awake.stop();
         audio.stop();
         connected.reset();
         viewer.disconnect();
         ui->set_audio_playing(false);
         ui->set_audio_status("");
+        ui->set_wake_status("");
         ui->set_control(false);
         ui->set_frame(slint::Image{});
         ui->set_connected(false);
@@ -445,10 +587,12 @@ void run_viewer()
         }
         auto [frame, failure] = viewer.take_update();
         if (!failure.empty()) {
+            keep_awake.stop();
             audio.stop();
             connected.reset();
             viewer.disconnect();
             ui->set_audio_playing(false);
+            ui->set_wake_status("");
             ui->set_control(false);
             ui->set_connected(false);
             ui->set_status(slint::SharedString(failure));
@@ -466,6 +610,25 @@ void run_viewer()
 }
 
 #ifdef __ANDROID__
+extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *)
+{
+    JNIEnv *env = nullptr;
+    if (vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) != JNI_OK)
+        return JNI_ERR;
+    auto local = env->FindClass("com/cablescreen/viewer/CableScreenActivity");
+    if (!local)
+        return JNI_ERR;
+    android_activity_class = reinterpret_cast<jclass>(env->NewGlobalRef(local));
+    env->DeleteLocalRef(local);
+    if (!android_activity_class)
+        return JNI_ERR;
+    android_keep_screen_on = env->GetStaticMethodID(android_activity_class, "setKeepScreenOn", "(Z)Z");
+    if (!android_keep_screen_on)
+        return JNI_ERR;
+    android_vm = vm;
+    return JNI_VERSION_1_6;
+}
+
 extern "C" void slint_main() { run_viewer(); }
 #else
 int main() { run_viewer(); }

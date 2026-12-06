@@ -8,17 +8,23 @@ CableScreen streams a Windows desktop over a local network. The C++ host uses Sl
 
 ## Windows host
 
-Download the x64 or ARM64 Windows archive from [GitHub Releases](https://github.com/jmazyar/cable-screen/releases). Unpack it and open **CableScreen.exe**. The host is packaged as one executable. Use the same executable with arguments for command-line hosting.
+Download the x64 or ARM64 Windows archive from [GitHub Releases](https://github.com/jmazyar/cable-screen/releases). Unpack the archive and open **CableScreen.exe**. The archive includes the runtime DLLs and GIO TLS module required by the host.
 
 1. Connect the host and viewer to the same trusted Wi-Fi, Ethernet, or Thunderbolt network.
 2. Select the Windows network adapter. For a test on the host itself, select **Loopback** and leave the viewer address blank.
-3. Enter the viewer’s IPv4 address or select a discovered address beside the field. **Refresh adapters and displays** updates discovery.
+3. Enter the viewer’s IPv4 address or select a discovered address from the dropdown beside the editable field. **Refresh adapters and displays** updates adapter and viewer discovery.
 4. Choose **Mirror**, **Existing display**, or **Extend with CableScreen driver**, then click **Start**.
-5. Open the viewer URL in a browser or enter it in CableScreen Viewer.
+5. Open the browser URL in a browser, or enter the native viewer URL in CableScreen Viewer.
 
 Use **Low bandwidth** on a slower connection or **Sharp text** for documents and drawings on a fast connection. **Sharp text** preserves more color detail and uses more bandwidth. You can also lower **Maximum resolution** if playback stutters.
 
-If discovery shows no candidates, enter the viewer’s IPv4 address directly. The viewer must be able to reach TCP port 8765 on the selected Windows adapter. Use a trusted network because the stream uses HTTP.
+If discovery shows no candidates, enter the viewer’s IPv4 address directly. The viewer must be able to reach TCP port 8765 on the selected Windows adapter. By default the stream uses HTTP, so use a trusted network.
+
+### HTTPS and screen wake lock
+
+The browser can prevent the display from sleeping while connected when it is served over HTTPS and the viewer tab is visible. To enable HTTPS, enter a PEM certificate and matching private-key path in the host before starting the stream, or pass `--tls-cert PATH --tls-key PATH` to the command-line host. The certificate must be trusted by viewer devices and include the host IP address in its subject alternative names. Install the issuing CA or self-signed certificate in each viewer device’s trust store; do not bypass certificate warnings.
+
+With HTTPS enabled, the browser URL uses the configured port (8765 by default), and the native viewer URL uses HTTP on the next port (8766 by default). Allow both ports through the host firewall when using both viewer types. Without HTTPS, the browser reports that screen wake lock is unavailable; an untrusted certificate will prevent the browser from opening the page normally. Native viewer builds request the platform’s screen-awake mechanism while connected and release it on disconnect.
 
 ## Viewer
 
@@ -26,7 +32,7 @@ Viewer builds in GitHub Actions are paused. Use the browser viewer or build the 
 
 On Ubuntu, the Linux viewer uses the system Fontconfig and keyboard libraries. Install `libfontconfig1`, `libxkbcommon0`, and `libxkbcommon-x11-0` if they are missing.
 
-Enter the host URL and choose **Connect**. To hear the stream, enable **Windows audio** on the host, select an output in the native viewer, and click **Play audio**. Use **Mute** before changing devices. The output list depends on what the platform exposes. **System default** follows the viewer’s system audio routing.
+Enter the native viewer URL and choose **Connect**. To hear the stream, enable **Windows audio** on the host and choose the host playback device to capture. On the viewer, choose an output and click **Play audio**. Use **Mute** before changing viewer output devices. **System default** follows the viewer’s system audio routing.
 
 Enable **Allow remote keyboard and mouse** on the host and choose **Control Windows** on the viewer. The native viewer sends keys, clicks, and taps. For native Windows touch and pen events, including pressure and tilt when the device reports them, open the browser viewer and turn on **Control Windows**. The browser path supports one active touch or pen contact at a time.
 
@@ -50,7 +56,7 @@ Use `-Platform ARM64` for ARM64. Submit the output for [Windows driver signing](
 
 Use CMake, Git, and a C++20 compiler. If Slint 1.19 is installed, point CMake at its package with `CMAKE_PREFIX_PATH`. Otherwise CMake builds Slint from source and needs Rust 1.95 or newer on the build machine.
 
-For the host, use an MSYS2 CLANG64 or CLANGARM64 shell and install the dependencies listed in the [Windows build workflow](.github/workflows/desktop-build.yml). For the viewer, configure from Linux or macOS. A Linux source build also needs the Fontconfig, xkbcommon, and Wayland development libraries.
+For the host, use an MSYS2 CLANG64 or CLANGARM64 shell and install the dependencies listed in the [Windows build workflow](.github/workflows/desktop-build.yml). The Windows archive includes the required runtime DLLs and GIO TLS module. For the viewer, configure from Linux or macOS. A Linux source build also needs the Fontconfig, xkbcommon, Wayland, and GIO development libraries.
 
 On Windows, build the static HTTP library before configuring CMake.
 
@@ -65,7 +71,7 @@ cmake --build build --parallel
 cmake --install build --prefix dist
 ```
 
-On Windows, run `ctest --test-dir build --output-on-failure` for the protocol tests and `bash packaging/windows.sh dist` to verify the single executable package. On Android, install JDK 17, Gradle 8.11, and the SDK, NDK, and CMake versions in [the Android build](android/build.gradle.kts). Add the Rust target with `rustup target add aarch64-linux-android` and run `gradle -p android assembleDebug`.
+On Windows, run `ctest --test-dir build --output-on-failure` for the protocol tests and `bash packaging/windows.sh dist` to stage the executable and required runtime files. On Android, install JDK 17, Gradle 8.11, and the SDK, NDK, and CMake versions in [the Android build](android/build.gradle.kts). Add the Rust target with `rustup target add aarch64-linux-android` and run `gradle -p android assembleDebug`.
 
 ## Publish a Windows release
 

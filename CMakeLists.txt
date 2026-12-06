@@ -48,12 +48,15 @@ if(NOT WIN32)
         find_package(Fontconfig REQUIRED)
         target_link_libraries(CableScreenViewer PRIVATE
             -Wl,--push-state,--no-as-needed Fontconfig::Fontconfig -Wl,--pop-state)
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0)
+        target_link_libraries(CableScreenViewer PRIVATE PkgConfig::GIO)
     endif()
     set_property(TARGET CableScreenViewer PROPERTY SLINT_EMBED_RESOURCES embed-files)
     slint_target_sources(CableScreenViewer src/viewer.slint)
     if(APPLE)
         # Slint's static C++ archive does not propagate all of winit's macOS frameworks.
-        foreach(framework AppKit Carbon CoreGraphics CoreText CoreVideo QuartzCore IOKit)
+        foreach(framework AppKit Carbon CoreFoundation CoreGraphics CoreText CoreVideo QuartzCore IOKit)
             find_library(CABLESCREEN_${framework} NAMES ${framework} REQUIRED)
             target_link_libraries(CableScreenViewer PRIVATE "${CABLESCREEN_${framework}}")
         endforeach()
@@ -76,11 +79,7 @@ FetchContent_Declare(nlohmann_json
 FetchContent_MakeAvailable(nlohmann_json)
 add_library(host-dependencies INTERFACE)
 target_include_directories(host-dependencies INTERFACE ${HOST_LIBS_STATIC_INCLUDE_DIRS})
-target_compile_options(host-dependencies INTERFACE ${HOST_LIBS_STATIC_CFLAGS_OTHER})
-target_compile_definitions(host-dependencies INTERFACE GLIB_STATIC_COMPILATION
-    GOBJECT_STATIC_COMPILATION GIO_STATIC_COMPILATION GMODULE_STATIC_COMPILATION
-    GDK_PIXBUF_STATIC_COMPILATION)
-target_link_options(host-dependencies INTERFACE -static)
+target_compile_options(host-dependencies INTERFACE ${HOST_LIBS_CFLAGS_OTHER})
 target_link_libraries(host-dependencies INTERFACE ${HOST_LIBS_STATIC_LDFLAGS})
 target_link_libraries(host-dependencies INTERFACE ws2_32)
 find_program(GLIB_COMPILE_RESOURCES glib-compile-resources REQUIRED)
@@ -115,7 +114,7 @@ endif()
 target_sources(host-objects PRIVATE src/windows.cpp)
 target_compile_definitions(host-objects PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
 target_link_libraries(host-objects PUBLIC ws2_32 iphlpapi user32 gdi32 ole32
-    uuid bcrypt shell32 comdlg32 imm32)
+    uuid bcrypt shell32 comdlg32 imm32 propsys)
 set_target_properties(CableScreen PROPERTIES WIN32_EXECUTABLE TRUE)
 
 install(TARGETS CableScreen

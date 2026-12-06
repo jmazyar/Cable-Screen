@@ -5,17 +5,17 @@
 *{box-sizing:border-box}body{margin:0;background:#10141c;color:#e5eaf2;font:15px system-ui;display:flex;flex-direction:column;height:100vh}
 header{display:flex;align-items:center;gap:12px;padding:12px 18px;background:#1a2230;flex-wrap:wrap}
 strong{font-size:18px}button,input{font:inherit;border:1px solid #49566b;border-radius:7px;padding:8px 12px;color:inherit;background:#262f40}
-button{cursor:pointer}button:disabled{opacity:.5;cursor:default}#connect{background:#2463be}#status{margin-left:auto;color:#a8bbce}
+button{cursor:pointer}button:disabled{opacity:.5;cursor:default}#connect{background:#2463be}#status{margin-left:auto;color:#a8bbce}#wake-status{color:#ffd27a}
 main{flex:1;min-height:0;display:grid;grid-template:100% / 100%;place-items:center;position:relative;background:#05070a}
 img{width:100%;height:100%;object-fit:contain;min-height:0;display:none}#hint{position:absolute;text-align:center;padding:24px;color:#a7b3c5}
 main:fullscreen{background:#000}main:fullscreen img{display:block}
 </style></head>
 <body><header><strong>CableScreen</strong>
-<button id="connect">Connect</button><button id="stop" disabled>Disconnect</button><button id="sound" hidden>Enable audio</button><button id="control" aria-pressed="false">Control Windows</button><button id="full">Fullscreen</button><span id="status" role="status">Disconnected</span></header>
+<button id="connect">Connect</button><button id="stop" disabled>Disconnect</button><button id="sound" hidden>Enable audio</button><button id="control" aria-pressed="false">Control Windows</button><button id="full">Fullscreen</button><span id="status" role="status">Disconnected</span><span id="wake-status" role="status"></span></header>
 <main id="display" tabindex="0"><div id="hint">Waiting for the Windows display.</div><img id="frame" alt="Windows desktop" draggable="false"></main>
 <script>
 const $=id=>document.getElementById(id);
-let session=null, currentURL=null;
+let session=null, currentURL=null, wakeLock=null, wakeLockPending=null;
 let audioSession=null, audioContext=null;
 let controlling=false, pointerStart=null, directContact=null, inputQueue=Promise.resolve(), controlSession=null;
 let lastMove=0, movePending=false;
@@ -28,6 +28,42 @@ function stopAudio(){
  if(audioContext)audioContext.close().catch(()=>{});
  audioContext=null;
  $('sound').textContent='Enable audio';
+}
+function releaseWakeLock(){
+ const lock=wakeLock;
+ wakeLock=null;
+ if(lock)lock.release().catch(()=>{});
+}
+async function requestWakeLock(controller){
+ if(session!==controller||document.visibilityState!=='visible'||wakeLock||wakeLockPending)return;
+ if(!navigator.wakeLock){
+  $('wake-status').textContent='Screen wake lock requires HTTPS and browser support.';
+  return;
+ }
+ const pending=navigator.wakeLock.request('screen');
+ wakeLockPending=pending;
+ try{
+  const lock=await pending;
+  if(session!==controller||document.visibilityState!=='visible'){
+   await lock.release();
+   return;
+  }
+  wakeLock=lock;
+  $('wake-status').textContent='';
+  lock.addEventListener('release',()=>{
+   if(wakeLock!==lock)return;
+   wakeLock=null;
+   if(session===controller&&document.visibilityState==='visible'){
+    $('wake-status').textContent='Screen wake lock released; retrying.';
+    requestWakeLock(controller);
+   }
+  },{once:true});
+ }catch(error){
+  if(session===controller)
+   $('wake-status').textContent='Could not keep the screen awake: '+error.message;
+ }finally{
+  if(wakeLockPending===pending)wakeLockPending=null;
+ }
 }
 async function playAudio(){
  if(audioSession){stopAudio();return}
@@ -198,15 +234,16 @@ $('display').addEventListener('keydown',event=>{
  input({type:'key',key,ctrl:shortcut,alt:event.altKey,shift:event.shiftKey});
 });
 function reset(){
- stopAudio();setControl(false);
+ releaseWakeLock();stopAudio();setControl(false);
  if(session)session.abort(); session=null;
  if(currentURL)URL.revokeObjectURL(currentURL);currentURL=null;
  $('frame').removeAttribute('src');$('frame').style.display='none';$('hint').style.display='block';
- $('connect').disabled=false;$('stop').disabled=true;$('status').textContent='Disconnected';
+ $('connect').disabled=false;$('stop').disabled=true;$('status').textContent='Disconnected';$('wake-status').textContent='';
 }
 async function connect(){
  reset();
  const controller=new AbortController();session=controller;
+ requestWakeLock(controller);
  $('connect').disabled=true;$('stop').disabled=false;
  let sequence=0, count=0, start=performance.now(), retries=0, badFrames=0;
  $('status').textContent='Connecting…';
@@ -273,6 +310,14 @@ async function connect(){
  }catch(e){if(session===controller){reset();$('status').textContent=e.message||'Connection lost'}}
 }
 $('connect').onclick=connect;$('stop').onclick=reset;
+document.addEventListener('visibilitychange',()=>{
+ if(!session)return;
+ if(document.visibilityState==='visible')requestWakeLock(session);
+ else{
+  releaseWakeLock();
+  $('wake-status').textContent='Screen wake lock pauses while this tab is hidden.';
+ }
+});
 $('full').onclick=async()=>{
  try{
   if(document.fullscreenElement)await document.exitFullscreen();

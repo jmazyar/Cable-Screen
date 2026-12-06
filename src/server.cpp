@@ -68,10 +68,15 @@ Snapshot Frames::read() const
     return latest_;
 }
 
-Server::Server(Frames &video, Frames *audio, Input input, std::string token)
+Server::Server(Frames &video, Frames *audio, Input input, std::string token,
+               std::string tls_certificate, std::string tls_private_key)
     : video_(video), audio_(audio), input_(std::move(input)), token_(std::move(token)),
-      server_(soup_server_new(nullptr, nullptr))
+      tls_certificate_(std::move(tls_certificate)), tls_private_key_(std::move(tls_private_key)),
+      server_(nullptr)
 {
+    if (tls_certificate_.empty() != tls_private_key_.empty())
+        throw std::runtime_error("Specify both the TLS certificate and private key.");
+    server_ = soup_server_new(nullptr, nullptr);
     auto *resource = g_resources_lookup_data("/com/cablescreen/viewer.html", G_RESOURCE_LOOKUP_FLAGS_NONE, nullptr);
     gsize length;
     auto *data = static_cast<const char *>(g_bytes_get_data(resource, &length));
@@ -107,21 +112,77 @@ void Server::listen(const std::string &bind, const std::string &viewer, guint16 
         g_clear_object(&address);
         throw std::runtime_error("Enter a single IPv4 address for the host and viewer.");
     }
-    auto *socket_address = g_inet_socket_address_new(address, port);
-    g_object_unref(address);
-    GError *error = nullptr;
-    bool listening = soup_server_listen(server_, socket_address, SoupServerListenOptions(0), &error);
-    g_object_unref(socket_address);
-    if (!listening) {
-        std::string reason = error->message;
-        g_error_free(error);
-        throw std::runtime_error("Cannot listen on " + bind + ": " + reason);
+    auto listen_on = [&](guint16 listen_port, SoupServerListenOptions flags) {
+        auto *socket_address = g_inet_socket_address_new(address, listen_port);
+        GError *error = nullptr;
+        const bool listening = soup_server_listen(server_, socket_address, flags, &error);
+        g_object_unref(socket_address);
+        if (!listening) {
+            std::string reason = error ? error->message : "unknown listener error";
+            g_clear_error(&error);
+            throw std::runtime_error("Cannot listen on " + bind + ": " + reason);
+        }
+    };
+
+    try {
+        if (!tls_certificate_.empty()) {
+            if (port == 65535)
+                throw std::runtime_error("HTTPS needs the next port for native viewers; choose a port below 65535.");
+            GError *error = nullptr;
+            auto *certificate = g_tls_certificate_new_from_files(
+                tls_certificate_.c_str(), tls_private_key_.c_str(), &error);
+            if (!certificate) {
+                std::string reason = error ? error->message : "invalid TLS certificate or private key";
+                g_clear_error(&error);
+                throw std::runtime_error("Cannot load the TLS certificate: " + reason);
+            }
+            soup_server_set_tls_certificate(server_, certificate);
+            g_object_unref(certificate);
+            listen_on(port, SOUP_SERVER_LISTEN_HTTPS);
+            listen_on(port == 0 ? 0 : static_cast<guint16>(port + 1), SoupServerListenOptions(0));
+        } else {
+            listen_on(port, SoupServerListenOptions(0));
+        }
+    } catch (...) {
+        g_object_unref(address);
+        throw;
     }
+    g_object_unref(address);
+
     auto *uris = soup_server_get_uris(server_);
-    port_ = g_uri_get_port(static_cast<GUri *>(uris->data));
+    guint16 http_port = 0;
+    guint16 https_port = 0;
+    for (auto *entry = uris; entry; entry = entry->next) {
+        auto *uri = static_cast<GUri *>(entry->data);
+        const auto scheme = std::string_view(g_uri_get_scheme(uri));
+        const auto uri_port = g_uri_get_port(uri);
+        const auto actual_port = static_cast<guint16>(uri_port < 0
+            ? (scheme == "https" ? 443 : 80) : uri_port);
+        if (scheme == "https")
+            https_port = actual_port;
+        else if (scheme == "http")
+            http_port = actual_port;
+    }
     g_slist_free_full(uris, reinterpret_cast<GDestroyNotify>(g_uri_unref));
-    host_ = bind + (port_ == 80 ? "" : ":" + std::to_string(port_));
-    origin_ = "http://" + host_;
+
+    auto format_host = [&](guint16 actual_port, guint16 default_port) {
+        return bind + (actual_port == default_port ? "" : ":" + std::to_string(actual_port));
+    };
+    if (https_port) {
+        port_ = https_port;
+        host_ = format_host(https_port, 443);
+        native_host_ = format_host(http_port, 80);
+        origin_ = "https://" + host_;
+        native_origin_ = "http://" + native_host_;
+        origins_ = {origin_, native_origin_};
+    } else {
+        port_ = http_port;
+        host_ = format_host(http_port, 80);
+        native_host_ = host_;
+        origin_ = "http://" + host_;
+        native_origin_ = origin_;
+        origins_ = {origin_};
+    }
 }
 
 bool Server::allowed(SoupServerMessage *message) const
@@ -130,7 +191,8 @@ bool Server::allowed(SoupServerMessage *message) const
     auto *headers = soup_server_message_get_request_headers(message);
     return G_IS_INET_SOCKET_ADDRESS(remote)
         && g_inet_address_equal(g_inet_socket_address_get_address(G_INET_SOCKET_ADDRESS(remote)), viewer_)
-        && equals(soup_message_headers_get_one(headers, "Host"), host_);
+        && (equals(soup_message_headers_get_one(headers, "Host"), host_)
+            || equals(soup_message_headers_get_one(headers, "Host"), native_host_));
 }
 
 void Server::early(SoupServer *, SoupServerMessage *message, const char *, GHashTable *, gpointer data)
@@ -147,7 +209,8 @@ void Server::early(SoupServer *, SoupServerMessage *message, const char *, GHash
         return;
     }
     if (g_str_equal(soup_server_message_get_method(message), "POST") && self.input_) {
-        if (!equals(soup_message_headers_get_one(headers, "Origin"), self.origin_)
+        const auto origin = soup_message_headers_get_one(headers, "Origin");
+        if (std::find(self.origins_.begin(), self.origins_.end(), origin ? origin : "") == self.origins_.end()
             || !token_matches(soup_message_headers_get_one(headers, "X-CableScreen-Input"), self.token_))
             error_response(message, 403, "Input request denied.");
     }

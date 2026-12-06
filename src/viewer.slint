@@ -14,6 +14,7 @@ export component ViewerWindow inherits Window {
     in property <bool> audio-playing;
     in-out property <int> audio-output;
     in property <string> audio-status;
+    in property <string> wake-status;
     in-out property <string> input-status;
     callback connect();
     callback disconnect();
@@ -49,6 +50,7 @@ export component ViewerWindow inherits Window {
             Button { text: root.audio-playing ? "Mute" : "Play audio"; enabled: root.connected; clicked => { root.toggle-audio(); } }
         }
         if root.audio-status != "" : Text { text: root.audio-status; color: Palette.foreground; wrap: word-wrap; }
+        if root.wake-status != "" : Text { text: root.wake-status; color: Palette.foreground; wrap: word-wrap; }
         if root.input-status != "" : Text { text: root.input-status; color: Palette.foreground; wrap: word-wrap; }
         Text { text: root.status; color: Palette.foreground; wrap: word-wrap; }
         Rectangle {

@@ -1,4 +1,4 @@
-import { Button, CheckBox, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { Button, CheckBox, ComboBox, LineEdit, Palette, ScrollView } from "std-widgets.slint";
 
 export component MainWindow inherits Window {
     title: "CableScreen";
@@ -15,17 +15,24 @@ export component MainWindow inherits Window {
     in-out property <bool> audio-enabled: false;
     in-out property <bool> input-enabled: false;
     in-out property <int> adapter-index: 0;
+    in-out property <int> audio-device-index: 0;
     in-out property <int> mode-index: 0;
     in-out property <int> monitor-index: 0;
     in-out property <int> resolution-index: 0;
     in-out property <int> video-profile: 1;
     in-out property <[string]> adapter-items: [];
+    in-out property <[string]> audio-device-items: [];
     in-out property <[string]> mode-items: [];
     in-out property <[string]> monitor-items: [];
     in property <[string]> viewer-candidates: [];
     in-out property <string> viewer-ip: "";
     in property <string> viewer-url: "";
+    in property <string> native-url: "";
+    in-out property <string> tls-certificate-path: "";
+    in-out property <string> tls-private-key-path: "";
     in property <string> status-text: "Ready to stream.";
+
+    init => { Palette.color-scheme = ColorScheme.light; }
 
     callback start-requested();
     callback stop-requested();
@@ -103,7 +110,7 @@ export component MainWindow inherits Window {
                                 enabled: !root.running;
                                 horizontal-stretch: 1;
                             }
-                            if root.viewer-candidates.length > 1 : ComboBox {
+                            if root.viewer-candidates.length > 0 : ComboBox {
                                 model: root.viewer-candidates;
                                 enabled: !root.running;
                                 min-width: 154px;
@@ -116,6 +123,26 @@ export component MainWindow inherits Window {
                             ComboBox {
                                 model: root.mode-items;
                                 current-index <=> root.mode-index;
+                                enabled: !root.running;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            Text { text: "HTTPS certificate (PEM)"; width: 180px; }
+                            LineEdit {
+                                text <=> root.tls-certificate-path;
+                                placeholder-text: "Optional; certificate must be trusted by viewer devices";
+                                enabled: !root.running;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            Text { text: "HTTPS private key (PEM)"; width: 180px; }
+                            LineEdit {
+                                text <=> root.tls-private-key-path;
+                                placeholder-text: "Required with a certificate";
                                 enabled: !root.running;
                                 horizontal-stretch: 1;
                             }
@@ -164,6 +191,16 @@ export component MainWindow inherits Window {
                         text: "Allow remote keyboard and mouse";
                         checked <=> root.input-enabled;
                         enabled: !root.running;
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    Text { text: "Host playback device"; width: 180px; }
+                    ComboBox {
+                        model: root.audio-device-items;
+                        current-index <=> root.audio-device-index;
+                        enabled: !root.running && root.audio-enabled;
+                        horizontal-stretch: 1;
                     }
                 }
 
@@ -219,10 +256,16 @@ export component MainWindow inherits Window {
                         LineEdit {
                             text: root.viewer-url;
                             read-only: true;
-                            placeholder-text: "Start streaming to get a viewer URL";
+                            placeholder-text: "Start streaming to get the browser URL";
+                        }
+                        Text { text: "Native viewer URL"; font-weight: 600; }
+                        LineEdit {
+                            text: root.native-url;
+                            read-only: true;
+                            placeholder-text: "Same as browser URL unless HTTPS is enabled";
                         }
                         Text {
-                            text: "Select the URL and copy it, then open it in a browser on the viewer device.";
+                            text: "The HTTPS certificate must be trusted on viewer devices and include the host IP in its subject alternative names.";
                             color: #52657e;
                             wrap: word-wrap;
                         }

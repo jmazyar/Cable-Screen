@@ -29,11 +29,13 @@ class Server {
 public:
     using Input = std::function<bool(const char *, gsize)>;
 
-    Server(Frames &video, Frames *audio = nullptr, Input input = {}, std::string token = {});
+    Server(Frames &video, Frames *audio = nullptr, Input input = {}, std::string token = {},
+           std::string tls_certificate = {}, std::string tls_private_key = {});
     ~Server();
     void listen(const std::string &bind, const std::string &viewer, guint16 port);
     guint16 port() const { return port_; }
     const std::string &url() const { return origin_; }
+    const std::string &native_url() const { return native_origin_; }
 
 private:
     struct Request {
@@ -55,7 +57,12 @@ private:
     std::string token_;
     std::string page_;
     std::string host_;
+    std::string native_host_;
     std::string origin_;
+    std::string native_origin_;
+    std::string tls_certificate_;
+    std::string tls_private_key_;
+    std::vector<std::string> origins_;
     guint16 port_ = 0;
     GInetAddress *viewer_ = nullptr;
     SoupServer *server_;

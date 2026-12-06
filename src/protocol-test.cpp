@@ -65,6 +65,7 @@ int main()
         return input_called;
     }, "test-token");
     server.listen("127.0.0.1", "127.0.0.1", 0);
+    require(server.native_url() == server.url(), "HTTP native viewer URL");
     Server denied(video);
     denied.listen("127.0.0.1", "192.0.2.1", 0);
     auto *loop = g_main_loop_new(nullptr, FALSE);
