@@ -1,0 +1,227 @@
+import { Button, CheckBox, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+
+export component MainWindow inherits Window {
+    title: "CableScreen";
+    preferred-width: 720px;
+    preferred-height: 640px;
+    min-width: 560px;
+    max-width: 960px;
+    min-height: 500px;
+    max-height: 900px;
+    background: #f3f6fb;
+
+    in property <bool> is-windows: false;
+    in property <bool> tray-available: false;
+    in property <bool> monitor-selectable: true;
+    in-out property <bool> running: false;
+    in-out property <bool> audio-enabled: false;
+    in-out property <bool> input-enabled: false;
+    in-out property <int> adapter-index: 0;
+    in-out property <int> mode-index: 0;
+    in-out property <int> monitor-index: 0;
+    in-out property <int> resolution-index: 0;
+    in-out property <[string]> adapter-items: [];
+    in-out property <[string]> mode-items: [];
+    in-out property <[string]> monitor-items: [];
+    in property <[string]> viewer-candidates: [];
+    in-out property <string> viewer-ip: "";
+    in property <string> viewer-url: "";
+    in property <string> status-text: "Ready to stream.";
+
+    callback start-requested();
+    callback stop-requested();
+    callback refresh-requested();
+    callback adapter-selection-changed();
+    callback viewer-selected(string);
+    callback install-driver-requested();
+    callback remove-driver-requested();
+    callback download-driver-requested();
+    callback minimize-to-tray-requested();
+
+    VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+
+        Rectangle {
+            background: #193b67;
+            border-radius: 12px;
+            min-height: 88px;
+            HorizontalLayout {
+                padding: 16px;
+                spacing: 14px;
+                Image {
+                    source: @image-url("../assets/cablescreen.png");
+                    width: 56px;
+                    height: 56px;
+                    image-fit: contain;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 4px;
+                    Text {
+                        text: "CableScreen";
+                        color: #ffffff;
+                        font-size: 24px;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: root.status-text;
+                        color: #d7e5f7;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
+        ScrollView {
+            VerticalLayout {
+                spacing: 12px;
+
+                Rectangle {
+                    background: #ffffff;
+                    border-radius: 10px;
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            alignment: center;
+                            Text { text: "Host network adapter"; width: 180px; }
+                            ComboBox {
+                                model: root.adapter-items;
+                                current-index <=> root.adapter-index;
+                                enabled: !root.running;
+                                horizontal-stretch: 1;
+                                selected => { root.adapter-selection-changed(); }
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            Text { text: "Viewer IPv4 address"; width: 180px; }
+                            LineEdit {
+                                text <=> root.viewer-ip;
+                                placeholder-text: "Address of the device running the browser";
+                                enabled: !root.running;
+                                horizontal-stretch: 1;
+                            }
+                            if root.viewer-candidates.length > 1 : ComboBox {
+                                model: root.viewer-candidates;
+                                enabled: !root.running;
+                                min-width: 154px;
+                                selected(value) => { root.viewer-selected(value); }
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            Text { text: "Display mode"; width: 180px; }
+                            ComboBox {
+                                model: root.mode-items;
+                                current-index <=> root.mode-index;
+                                enabled: !root.running;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            Text { text: "Display"; width: 180px; }
+                            ComboBox {
+                                model: root.monitor-items;
+                                current-index <=> root.monitor-index;
+                                enabled: !root.running && root.monitor-selectable;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            Text { text: "Maximum resolution"; width: 180px; }
+                            ComboBox {
+                                model: ["2560 × 1600", "1920 × 1200", "1280 × 800"];
+                                current-index <=> root.resolution-index;
+                                enabled: !root.running;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    visible: root.is-windows;
+                    spacing: 16px;
+                    CheckBox {
+                        text: "Windows audio";
+                        checked <=> root.audio-enabled;
+                        enabled: !root.running;
+                    }
+                    CheckBox {
+                        text: "Allow remote keyboard and mouse";
+                        checked <=> root.input-enabled;
+                        enabled: !root.running;
+                    }
+                }
+
+                HorizontalLayout {
+                    visible: root.is-windows;
+                    spacing: 8px;
+                    Button {
+                        text: "Choose signed INF…";
+                        enabled: !root.running;
+                        clicked => { root.install-driver-requested(); }
+                    }
+                    Button {
+                        text: "Remove driver";
+                        enabled: !root.running;
+                        clicked => { root.remove-driver-requested(); }
+                    }
+                    Button {
+                        text: "Get signed driver";
+                        clicked => { root.download-driver-requested(); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Button {
+                        text: "Start";
+                        enabled: !root.running;
+                        clicked => { root.start-requested(); }
+                    }
+                    Button {
+                        text: "Stop";
+                        enabled: root.running;
+                        clicked => { root.stop-requested(); }
+                    }
+                    Button {
+                        text: "Refresh adapters and displays";
+                        enabled: !root.running;
+                        clicked => { root.refresh-requested(); }
+                    }
+                    Button {
+                        text: "Minimize to tray";
+                        visible: root.tray-available;
+                        clicked => { root.minimize-to-tray-requested(); }
+                    }
+                }
+
+                Rectangle {
+                    background: #ffffff;
+                    border-radius: 8px;
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 6px;
+                        Text { text: "Viewer URL"; font-weight: 600; }
+                        LineEdit {
+                            text: root.viewer-url;
+                            read-only: true;
+                            placeholder-text: "Start streaming to get a viewer URL";
+                        }
+                        Text {
+                            text: "Select the URL and copy it, then open it in a browser on the viewer device.";
+                            color: #52657e;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

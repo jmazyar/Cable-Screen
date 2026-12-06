@@ -170,6 +170,10 @@ void Server::handle(SoupServer *, SoupServerMessage *message, const char *path, 
         response(message, 200, "text/html; charset=utf-8", self.page_.data(), self.page_.size());
         return;
     }
+    if (method == "GET" && route == "/input-token" && self.input_) {
+        response(message, 200, "text/plain", self.token_.data(), self.token_.size());
+        return;
+    }
 
     Frames *frames = route == "/frame" ? &self.video_ : route == "/audio" ? self.audio_ : nullptr;
     if (method != "GET" || !frames) {

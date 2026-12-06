@@ -1,0 +1,96 @@
+import { Button, ComboBox, LineEdit, Palette } from "std-widgets.slint";
+
+export component ViewerWindow inherits Window {
+    title: "CableScreen Viewer";
+    icon: @image-url("../assets/cablescreen.png");
+    preferred-width: 880px;
+    preferred-height: 610px;
+    default-font-size: 16px;
+    in-out property <string> address;
+    in property <string> status: "Enter the host’s viewer URL.";
+    in property <bool> connected;
+    in property <image> frame;
+    in property <[string]> audio-outputs;
+    in property <bool> audio-playing;
+    in-out property <int> audio-output;
+    in property <string> audio-status;
+    in-out property <string> input-status;
+    callback connect();
+    callback disconnect();
+    callback toggle-audio();
+    in-out property <bool> control;
+    callback mouse-click(float, float);
+    callback key-input(string, bool, bool, bool);
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 10px;
+        LineEdit {
+            text <=> root.address;
+            placeholder-text: "http://192.0.2.10:8765/";
+            enabled: !root.connected;
+            accepted => { root.connect(); }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button { text: "Connect"; enabled: !root.connected; clicked => { root.connect(); } }
+            Button { text: "Disconnect"; enabled: root.connected; clicked => { root.disconnect(); } }
+            Button {
+                text: "Control Windows";
+                enabled: root.connected;
+                checkable: true;
+                checked <=> root.control;
+                clicked => { root.input-status = ""; if root.control { keys.focus(); } }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            ComboBox { model: root.audio-outputs; current-index <=> root.audio-output; enabled: !root.audio-playing; }
+            Button { text: root.audio-playing ? "Mute" : "Play audio"; enabled: root.connected; clicked => { root.toggle-audio(); } }
+        }
+        if root.audio-status != "" : Text { text: root.audio-status; color: Palette.foreground; wrap: word-wrap; }
+        if root.input-status != "" : Text { text: root.input-status; color: Palette.foreground; wrap: word-wrap; }
+        Text { text: root.status; color: Palette.foreground; wrap: word-wrap; }
+        Rectangle {
+            background: #10151c;
+            vertical-stretch: 1;
+            picture := Image { source: root.frame; width: parent.width; height: parent.height; image-fit: contain; }
+            keys := FocusScope {
+                key-pressed(event) => {
+                    if root.control {
+                        let key = event.text == Key.Return ? "Enter"
+                            : event.text == Key.Backspace ? "Backspace"
+                            : event.text == Key.Delete ? "Delete"
+                            : event.text == Key.Escape ? "Escape"
+                            : event.text == Key.Tab ? "Tab"
+                            : event.text == Key.LeftArrow ? "ArrowLeft"
+                            : event.text == Key.RightArrow ? "ArrowRight"
+                            : event.text == Key.UpArrow ? "ArrowUp"
+                            : event.text == Key.DownArrow ? "ArrowDown"
+                            : event.text == Key.Home ? "Home"
+                            : event.text == Key.End ? "End"
+                            : event.text == Key.PageUp ? "PageUp"
+                            : event.text == Key.PageDown ? "PageDown" : event.text;
+                        root.key-input(key, event.modifiers.control, event.modifiers.alt, event.modifiers.shift);
+                        return accept;
+                    }
+                    return reject;
+                }
+                TouchArea {
+                    enabled: root.control;
+                    clicked => {
+                        if picture.source.width > 0 && picture.source.height > 0 {
+                            keys.focus();
+                            let scale = min(parent.width / (picture.source.width * 1px), parent.height / (picture.source.height * 1px));
+                            let w = picture.source.width * 1px * scale;
+                            let h = picture.source.height * 1px * scale;
+                            let x = (self.mouse-x - (parent.width - w) / 2) / w;
+                            let y = (self.mouse-y - (parent.height - h) / 2) / h;
+                            if x >= 0 && x <= 1 && y >= 0 && y <= 1 { root.mouse-click(x, y); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

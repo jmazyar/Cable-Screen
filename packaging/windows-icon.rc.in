@@ -1,1 +1,2 @@
 1 ICON "@CMAKE_CURRENT_SOURCE_DIR@/assets/cablescreen.ico"
+2 RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/driver/Manage-Driver.ps1"

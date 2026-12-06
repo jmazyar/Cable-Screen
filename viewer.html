@@ -17,7 +17,7 @@ main:fullscreen{background:#000}main:fullscreen img{display:block}
 const $=id=>document.getElementById(id);
 let session=null, currentURL=null;
 let audioSession=null, audioContext=null;
-let controlling=false, pointerStart=null, inputQueue=Promise.resolve(), controlSession=null;
+let controlling=false, pointerStart=null, directContact=null, inputQueue=Promise.resolve(), controlSession=null;
 let lastMove=0, movePending=false;
 const inputToken='__INPUT_TOKEN__';
 const hasAudio=__AUDIO_ENABLED__;
@@ -69,11 +69,16 @@ async function playAudio(){
 }
 
 function setControl(enabled){
- if(controlSession)controlSession.abort();
+ const previous=controlSession;
+ if(directContact){
+  input({...directContact.sample,phase:'cancel'}).finally(()=>previous?.abort());
+  directContact=null;
+ }else if(previous)previous.abort();
  controlSession=enabled?new AbortController():null;
  controlling=enabled;
  pointerStart=null;
  $('control').setAttribute('aria-pressed',String(enabled));
+ $('display').style.touchAction=enabled?'none':'auto';
  $('control').textContent=!inputToken?'Windows control off':enabled?'Stop controlling Windows':'Control Windows';
  if(enabled)$('display').focus();
 }
@@ -100,6 +105,10 @@ function picturePoint(event){
  const y=(event.clientY-box.top-(box.height-height)/2)/height;
  return x>=0&&x<=1&&y>=0&&y<=1?{x,y}:null;
 }
+function directSample(event,phase,point){
+ return {type:event.pointerType,phase,...point,pressure:event.pressure,
+  tiltX:event.tiltX||0,tiltY:event.tiltY||0};
+}
 $('sound').hidden=!hasAudio;
 $('sound').onclick=playAudio;
 $('control').textContent=inputToken?'Control Windows':'Windows control off';
@@ -116,6 +125,16 @@ $('control').onclick=()=>{
 };
 $('display').addEventListener('contextmenu',event=>{if(controlling)event.preventDefault()});
 $('display').addEventListener('pointermove',event=>{
+ if(directContact?.id===event.pointerId){
+  const point=picturePoint(event);
+  if(point&&!movePending){
+   directContact.sample=directSample(event,'move',point);
+   movePending=true;
+   input(directContact.sample).finally(()=>{movePending=false});
+  }
+  return;
+ }
+ if(event.pointerType==='touch'||event.pointerType==='pen')return;
  if(!controlling||pointerStart||movePending||event.buttons)return;
  const now=performance.now();
  if(now-lastMove<40)return;
@@ -127,14 +146,36 @@ $('display').addEventListener('pointermove',event=>{
 });
 $('display').addEventListener('pointerdown',event=>{
  if(!controlling)return;
+ if(event.pointerType==='touch'||event.pointerType==='pen'){
+  const point=picturePoint(event);
+  if(!point||directContact)return;
+  event.preventDefault();
+  $('display').focus();
+  $('display').setPointerCapture(event.pointerId);
+  const sample=directSample(event,'down',point);
+  directContact={id:event.pointerId,sample};
+  input(sample);
+  return;
+ }
  pointerStart=picturePoint(event);
  if(pointerStart){
   $('display').focus();
   $('display').setPointerCapture(event.pointerId);
  }
 });
-$('display').addEventListener('pointercancel',()=>{pointerStart=null});
+function endDirect(event,phase){
+ if(directContact?.id!==event.pointerId)return false;
+ const point=picturePoint(event)||{x:directContact.sample.x,y:directContact.sample.y};
+ input(directSample(event,phase,point));
+ directContact=null;
+ return true;
+}
+$('display').addEventListener('pointercancel',event=>{
+ if(!endDirect(event,'cancel'))pointerStart=null;
+});
+$('display').addEventListener('lostpointercapture',event=>endDirect(event,'cancel'));
 $('display').addEventListener('pointerup',event=>{
+ if(endDirect(event,'up'))return;
  if(!controlling||!pointerStart)return;
  const start=pointerStart, end=picturePoint(event);
  pointerStart=null;

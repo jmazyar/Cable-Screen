@@ -1,10 +1,11 @@
 #include <windows.h>
 #include <glib.h>
 #include <glib/gwin32.h>
+#include <gio/gio.h>
 #include <audioclient.h>
 #include <mmdeviceapi.h>
 #include <shellapi.h>
-#include <json-glib/json-glib.h>
+#include <nlohmann/json.hpp>
 
 #include "desktop.hpp"
 
@@ -212,27 +213,26 @@ void capture_audio(const std::atomic<bool> &running, const AudioFrame &publish)
     client->Stop();
 }
 
-JsonNode *member(JsonObject *object, const char *name)
+using JsonObject = nlohmann::json;
+
+const JsonObject *member(const JsonObject *object, const char *name)
 {
-    return json_object_has_member(object, name) ? json_object_get_member(object, name) : nullptr;
+    const auto item = object->find(name);
+    return item != object->end() ? &*item : nullptr;
 }
 
 const char *string_member(JsonObject *object, const char *name)
 {
     auto *node = member(object, name);
-    return node && JSON_NODE_HOLDS_VALUE(node) && json_node_get_value_type(node) == G_TYPE_STRING
-        ? json_node_get_string(node) : nullptr;
+    return node && node->is_string() ? node->get_ref<const std::string &>().c_str() : nullptr;
 }
 
 std::optional<double> number(JsonObject *object, const char *name, double min, double max)
 {
     auto *node = member(object, name);
-    if (!node || !JSON_NODE_HOLDS_VALUE(node))
+    if (!node || !node->is_number())
         return {};
-    auto type = json_node_get_value_type(node);
-    if (type != G_TYPE_INT64 && type != G_TYPE_DOUBLE)
-        return {};
-    auto value = json_node_get_double(node);
+    auto value = node->get<double>();
     if (!std::isfinite(value) || value < min || value > max)
         return {};
     return value;
@@ -241,8 +241,7 @@ std::optional<double> number(JsonObject *object, const char *name, double min, d
 bool boolean(JsonObject *object, const char *name)
 {
     auto *node = member(object, name);
-    return node && JSON_NODE_HOLDS_VALUE(node) && json_node_get_value_type(node) == G_TYPE_BOOLEAN
-        && json_node_get_boolean(node);
+    return node && node->is_boolean() && node->get<bool>();
 }
 
 bool key(JsonObject *event)
@@ -344,6 +343,85 @@ bool pointer(JsonObject *event, std::string_view type, const MonitorInfo &monito
     return send(up[index]) && moved;
 }
 
+class DirectPointer {
+public:
+    explicit DirectPointer(POINTER_INPUT_TYPE type) : type_(type) {}
+    ~DirectPointer() { reset(); }
+
+    bool inject(JsonObject *event, const MonitorInfo &monitor)
+    {
+        const auto *phase_text = string_member(event, "phase");
+        const std::string_view phase = phase_text ? phase_text : "";
+        const auto x = number(event, "x", 0, 1), y = number(event, "y", 0, 1);
+        const auto pressure = number(event, "pressure", 0, 1);
+        const auto tilt_x = number(event, "tiltX", -90, 90);
+        const auto tilt_y = number(event, "tiltY", -90, 90);
+        if (!x || !y || !pressure || (type_ == PT_PEN && (!tilt_x || !tilt_y)))
+            return false;
+        if (phase != "down" && phase != "move" && phase != "up" && phase != "cancel")
+            return false;
+        if (phase == "down") {
+            reset();
+            device_ = CreateSyntheticPointerDevice(type_, 1, POINTER_FEEDBACK_NONE);
+        }
+        if (!device_)
+            return phase == "cancel" || phase == "up";
+        const bool finished = phase == "up" || phase == "cancel";
+        POINTER_TYPE_INFO packet{};
+        packet.type = type_;
+        auto &info = type_ == PT_PEN ? packet.penInfo.pointerInfo : packet.touchInfo.pointerInfo;
+        info.pointerType = type_;
+        info.pointerId = 1;
+        info.ptPixelLocation.x = monitor.x - GetSystemMetrics(SM_XVIRTUALSCREEN)
+            + std::lround(*x * (monitor.width - 1));
+        info.ptPixelLocation.y = monitor.y - GetSystemMetrics(SM_YVIRTUALSCREEN)
+            + std::lround(*y * (monitor.height - 1));
+        info.pointerFlags = phase == "down" ? POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT
+            : finished ? POINTER_FLAG_UP : POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT;
+        if (phase == "cancel")
+            info.pointerFlags |= POINTER_FLAG_CANCELED;
+        if (type_ == PT_PEN) {
+            packet.penInfo.penMask = PEN_MASK_PRESSURE | PEN_MASK_TILT_X | PEN_MASK_TILT_Y;
+            packet.penInfo.pressure = std::lround(*pressure * 1024);
+            packet.penInfo.tiltX = std::lround(*tilt_x);
+            packet.penInfo.tiltY = std::lround(*tilt_y);
+        } else {
+            packet.touchInfo.touchMask = TOUCH_MASK_PRESSURE;
+            packet.touchInfo.pressure = std::lround(*pressure * 1024);
+        }
+        const bool injected = InjectSyntheticPointerInput(device_, &packet, 1);
+        if (finished || !injected)
+            reset();
+        else {
+            if (timeout_)
+                g_source_remove(timeout_);
+            timeout_ = g_timeout_add_seconds(4, [](gpointer data) -> gboolean {
+                auto &self = *static_cast<DirectPointer *>(data);
+                self.timeout_ = 0;
+                self.reset();
+                return G_SOURCE_REMOVE;
+            }, this);
+        }
+        return injected;
+    }
+
+private:
+    void reset()
+    {
+        if (timeout_) {
+            g_source_remove(timeout_);
+            timeout_ = 0;
+        }
+        if (device_)
+            DestroySyntheticPointerDevice(device_);
+        device_ = nullptr;
+    }
+
+    POINTER_INPUT_TYPE type_;
+    HSYNTHETICPOINTERDEVICE device_ = nullptr;
+    guint timeout_ = 0;
+};
+
 class WindowsDesktop final : public Desktop {
 public:
     ~WindowsDesktop() override {
@@ -377,23 +455,25 @@ public:
     }
 
     bool input(const char *body, gsize length) override {
-        auto *parser = json_parser_new();
-        bool result = false;
-        if (json_parser_load_from_data(parser, body, length, nullptr)) {
-            auto *root = json_parser_get_root(parser);
-            if (root && JSON_NODE_HOLDS_OBJECT(root)) {
-                auto *event = json_node_get_object(root);
-                auto *type = string_member(event, "type");
-                std::lock_guard lock(mutex_);
-                if (type && monitor_)
-                    result = std::string_view(type) == "key" ? key(event) : pointer(event, type, *monitor_);
-            }
-        }
-        g_object_unref(parser);
-        return result;
+        auto event = JsonObject::parse(body, body + length, nullptr, false);
+        if (!event.is_object())
+            return false;
+        const auto *type = string_member(&event, "type");
+        std::lock_guard lock(mutex_);
+        if (!type || !monitor_)
+            return false;
+        const std::string_view kind = type;
+        if (kind == "pen")
+            return pen_.inject(&event, *monitor_);
+        if (kind == "touch")
+            return touch_.inject(&event, *monitor_);
+        return kind == "key" ? key(&event) : pointer(&event, kind, *monitor_);
     }
 
 private:
+    DirectPointer pen_{PT_PEN};
+    DirectPointer touch_{PT_TOUCH};
+
     void record(const Options &options, const VideoFrame &frame) {
         using namespace std::chrono;
         std::unique_ptr<SoftwareDevice> device;
@@ -505,22 +585,33 @@ void manage_driver(const std::string &action, const std::string &inf_path)
     if ((action != "Install" && action != "Remove") || (action == "Install" && inf_path.empty())
         || inf_path.find('"') != std::string::npos)
         throw std::runtime_error("Choose Install with a signed INF, or Remove.");
-    std::wstring executable(32768, L'\0');
-    auto length = GetModuleFileNameW(nullptr, executable.data(), DWORD(executable.size()));
-    if (!length || length >= executable.size())
-        throw std::runtime_error("Cannot locate the CableScreen driver script.");
-    executable.resize(length);
-    auto script = executable.substr(0, executable.find_last_of(L'\\')) + L"\\driver\\Manage-Driver.ps1";
-    if (GetFileAttributesW(script.c_str()) == INVALID_FILE_ATTRIBUTES)
-        throw std::runtime_error("The driver management script is missing from this build.");
+    auto script = std::unique_ptr<GBytes, decltype(&g_bytes_unref)>(
+        g_resources_lookup_data("/com/cablescreen/driver/Manage-Driver.ps1",
+            G_RESOURCE_LOOKUP_FLAGS_NONE, nullptr), g_bytes_unref);
+    if (!script)
+        throw std::runtime_error("Cannot load CableScreen driver management.");
+    gsize length = 0;
+    auto *source = static_cast<const char *>(g_bytes_get_data(script.get(), &length));
+    auto command = L"& {\n" + wide(std::string(source, length)) + L"\n} -Action " + wide(action);
+    if (action == "Install") {
+        auto path = wide(inf_path);
+        std::wstring escaped;
+        for (auto character : path) {
+            escaped += character;
+            if (character == L'\'')
+                escaped += character;
+        }
+        command += L" -InfPath '" + escaped + L"'";
+    }
+    auto encoded = std::unique_ptr<gchar, decltype(&g_free)>(
+        g_base64_encode(reinterpret_cast<const guchar *>(command.data()),
+            command.size() * sizeof(wchar_t)), g_free);
     wchar_t system[MAX_PATH];
     auto size = GetSystemDirectoryW(system, MAX_PATH);
     if (!size || size >= MAX_PATH)
         throw std::runtime_error("Cannot locate Windows PowerShell.");
     std::wstring shell = std::wstring(system) + L"\\WindowsPowerShell\\v1.0\\powershell.exe";
-    auto arguments = L"-NoProfile -ExecutionPolicy RemoteSigned -File \"" + script + L"\" -Action " + wide(action);
-    if (action == "Install")
-        arguments += L" -InfPath \"" + wide(inf_path) + L"\"";
+    auto arguments = L"-NoProfile -EncodedCommand " + wide(encoded.get());
     auto result = ShellExecuteW(nullptr, L"runas", shell.c_str(), arguments.c_str(), nullptr, SW_SHOWNORMAL);
     if (reinterpret_cast<INT_PTR>(result) <= 32)
         throw std::runtime_error("Windows did not launch driver management.");
