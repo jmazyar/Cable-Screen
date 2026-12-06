@@ -47,7 +47,7 @@ struct Window {
     GtkDropDown *adapter{}, *mode{}, *monitor{}, *resolution{};
     GtkEntry *viewer{}, *url{};
     GtkCheckButton *audio{}, *input{};
-    GtkWidget *start{}, *stop{}, *refresh{};
+    GtkWidget *start{}, *stop{}, *refresh{}, *copy{};
 #ifdef _WIN32
     GtkWidget *install_driver{}, *remove_driver{};
 #endif
@@ -110,6 +110,7 @@ void active(Window &ui, bool enabled)
     gtk_widget_set_sensitive(ui.start, !enabled);
     gtk_widget_set_sensitive(ui.stop, enabled);
     gtk_widget_set_sensitive(ui.refresh, !enabled);
+    gtk_widget_set_sensitive(ui.copy, enabled);
 #ifdef _WIN32
     gtk_widget_set_sensitive(ui.install_driver, !enabled);
     gtk_widget_set_sensitive(ui.remove_driver, !enabled);
@@ -193,6 +194,80 @@ void start(Window &ui)
     }, &ui);
 }
 
+enum class ActionIcon { start, stop, refresh, copy, install, remove };
+
+GtkWidget *icon_button(ActionIcon icon, const char *label)
+{
+    auto *button = gtk_button_new();
+    auto *content = GTK_BOX(gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6));
+    gtk_widget_set_halign(GTK_WIDGET(content), GTK_ALIGN_CENTER);
+    auto *image = GTK_DRAWING_AREA(gtk_drawing_area_new());
+    gtk_drawing_area_set_content_width(image, 16);
+    gtk_drawing_area_set_content_height(image, 16);
+    gtk_drawing_area_set_draw_func(image, +[](GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer data) {
+        GdkRGBA color;
+        gtk_widget_get_color(GTK_WIDGET(area), &color);
+        gdk_cairo_set_source_rgba(cr, &color);
+        cairo_translate(cr, (width - 16) / 2.0, (height - 16) / 2.0);
+        cairo_set_line_width(cr, 1.5);
+        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+        switch (static_cast<ActionIcon>(GPOINTER_TO_INT(data))) {
+        case ActionIcon::start:
+            cairo_move_to(cr, 5, 2.5);
+            cairo_line_to(cr, 13, 8);
+            cairo_line_to(cr, 5, 13.5);
+            cairo_close_path(cr);
+            cairo_fill(cr);
+            break;
+        case ActionIcon::stop:
+            cairo_rectangle(cr, 3.5, 3.5, 9, 9);
+            cairo_fill(cr);
+            break;
+        case ActionIcon::refresh:
+            cairo_arc(cr, 8, 8, 5, 0.1, 5.5);
+            cairo_stroke(cr);
+            cairo_move_to(cr, 12.5, 2);
+            cairo_line_to(cr, 12.5, 5.5);
+            cairo_line_to(cr, 9, 5.5);
+            cairo_stroke(cr);
+            break;
+        case ActionIcon::copy:
+            cairo_move_to(cr, 4, 11);
+            cairo_line_to(cr, 2.5, 11);
+            cairo_line_to(cr, 2.5, 2.5);
+            cairo_line_to(cr, 9.5, 2.5);
+            cairo_line_to(cr, 9.5, 4);
+            cairo_rectangle(cr, 6, 5.5, 7.5, 8);
+            cairo_stroke(cr);
+            break;
+        case ActionIcon::install:
+        case ActionIcon::remove:
+            cairo_move_to(cr, 3, 10.5);
+            cairo_line_to(cr, 3, 13.5);
+            cairo_line_to(cr, 13, 13.5);
+            cairo_line_to(cr, 13, 10.5);
+            cairo_move_to(cr, 8, 2.5);
+            cairo_line_to(cr, 8, 9.5);
+            if (static_cast<ActionIcon>(GPOINTER_TO_INT(data)) == ActionIcon::install) {
+                cairo_move_to(cr, 5, 6.5);
+                cairo_line_to(cr, 8, 9.5);
+                cairo_line_to(cr, 11, 6.5);
+            } else {
+                cairo_move_to(cr, 5, 5.5);
+                cairo_line_to(cr, 8, 2.5);
+                cairo_line_to(cr, 11, 5.5);
+            }
+            cairo_stroke(cr);
+            break;
+        }
+    }, GINT_TO_POINTER(static_cast<int>(icon)), nullptr);
+    gtk_box_append(content, GTK_WIDGET(image));
+    gtk_box_append(content, gtk_label_new(label));
+    gtk_button_set_child(GTK_BUTTON(button), GTK_WIDGET(content));
+    return button;
+}
+
 void activate(GtkApplication *app, gpointer)
 {
     if (auto *window = gtk_application_get_active_window(app)) {
@@ -206,17 +281,50 @@ void activate(GtkApplication *app, gpointer)
     g_object_set_data_full(G_OBJECT(window), "cablescreen", state,
                            +[](gpointer ptr) { delete static_cast<Window *>(ptr); });
     gtk_window_set_title(window, "CableScreen");
-    gtk_window_set_default_size(window, 590, 390);
+    gtk_window_set_default_size(window, 720, 470);
+    gtk_widget_add_css_class(GTK_WIDGET(window), "cablescreen-window");
+    auto *display = gtk_widget_get_display(GTK_WIDGET(window));
+    auto *theme = gtk_icon_theme_get_for_display(display);
+    gtk_icon_theme_add_resource_path(theme, "/com/cablescreen/icons");
+    gtk_window_set_icon_name(window, "com.cablescreen.host");
+    auto *style = gtk_css_provider_new();
+    gtk_css_provider_load_from_resource(style, "/com/cablescreen/window.css");
+    gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(style),
+                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_object_unref(style);
     auto *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
     gtk_widget_set_margin_top(box, 18);
     gtk_widget_set_margin_bottom(box, 18);
     gtk_widget_set_margin_start(box, 18);
     gtk_widget_set_margin_end(box, 18);
     gtk_window_set_child(window, box);
+    auto *banner = GTK_BOX(gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14));
+    gtk_widget_add_css_class(GTK_WIDGET(banner), "cablescreen-banner");
+    auto *logo = gtk_image_new_from_resource("/com/cablescreen/icons/128x128/apps/com.cablescreen.host.png");
+    gtk_image_set_pixel_size(GTK_IMAGE(logo), 58);
+    gtk_box_append(banner, logo);
+    auto *heading = GTK_BOX(gtk_box_new(GTK_ORIENTATION_VERTICAL, 4));
+    gtk_widget_set_valign(GTK_WIDGET(heading), GTK_ALIGN_CENTER);
+    gtk_widget_set_hexpand(GTK_WIDGET(heading), TRUE);
+    auto *title = gtk_label_new("CableScreen");
+    gtk_label_set_xalign(GTK_LABEL(title), 0);
+    gtk_widget_add_css_class(title, "cablescreen-brand");
+    gtk_box_append(heading, title);
+    ui.status = GTK_LABEL(gtk_label_new("Ready to stream."));
+    gtk_label_set_wrap(ui.status, TRUE);
+    gtk_label_set_xalign(ui.status, 0);
+    gtk_widget_add_css_class(GTK_WIDGET(ui.status), "cablescreen-status");
+    gtk_box_append(heading, GTK_WIDGET(ui.status));
+    gtk_box_append(banner, GTK_WIDGET(heading));
+    gtk_box_append(GTK_BOX(box), GTK_WIDGET(banner));
+
     auto *grid = GTK_GRID(gtk_grid_new());
     gtk_grid_set_row_spacing(grid, 10);
     gtk_grid_set_column_spacing(grid, 12);
-    gtk_box_append(GTK_BOX(box), GTK_WIDGET(grid));
+    gtk_widget_add_css_class(GTK_WIDGET(grid), "cablescreen-settings");
+    auto *settings = GTK_FRAME(gtk_frame_new(nullptr));
+    gtk_frame_set_child(settings, GTK_WIDGET(grid));
+    gtk_box_append(GTK_BOX(box), GTK_WIDGET(settings));
 
     const char *empty[] = {nullptr};
 #ifdef _WIN32
@@ -246,8 +354,8 @@ void activate(GtkApplication *app, gpointer)
     gtk_box_append(options, GTK_WIDGET(ui.input));
     auto *driver_buttons = GTK_BOX(gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8));
     gtk_box_append(GTK_BOX(box), GTK_WIDGET(driver_buttons));
-    ui.install_driver = gtk_button_new_with_label("Install virtual display driver");
-    ui.remove_driver = gtk_button_new_with_label("Remove driver");
+    ui.install_driver = icon_button(ActionIcon::install, "Install virtual display driver");
+    ui.remove_driver = icon_button(ActionIcon::remove, "Remove driver");
     gtk_box_append(driver_buttons, ui.install_driver);
     gtk_box_append(driver_buttons, ui.remove_driver);
     g_signal_connect(ui.install_driver, "clicked", G_CALLBACK(+[](GtkButton *, gpointer data) {
@@ -301,10 +409,11 @@ void activate(GtkApplication *app, gpointer)
 #endif
     auto *buttons = GTK_BOX(gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8));
     gtk_box_append(GTK_BOX(box), GTK_WIDGET(buttons));
-    ui.start = gtk_button_new_with_label("Start");
+    gtk_widget_add_css_class(GTK_WIDGET(buttons), "cablescreen-actions");
+    ui.start = icon_button(ActionIcon::start, "Start");
     gtk_widget_add_css_class(ui.start, "suggested-action");
-    ui.stop = gtk_button_new_with_label("Stop");
-    ui.refresh = gtk_button_new_with_label("Refresh adapters and displays");
+    ui.stop = icon_button(ActionIcon::stop, "Stop");
+    ui.refresh = icon_button(ActionIcon::refresh, "Refresh adapters and displays");
     gtk_box_append(buttons, ui.start);
     gtk_box_append(buttons, ui.stop);
     gtk_box_append(buttons, ui.refresh);
@@ -321,11 +430,18 @@ void activate(GtkApplication *app, gpointer)
     ui.url = GTK_ENTRY(gtk_entry_new());
     gtk_editable_set_editable(GTK_EDITABLE(ui.url), FALSE);
     gtk_entry_set_placeholder_text(ui.url, "Viewer URL");
-    gtk_box_append(GTK_BOX(box), GTK_WIDGET(ui.url));
-    ui.status = GTK_LABEL(gtk_label_new(nullptr));
-    gtk_label_set_wrap(ui.status, TRUE);
-    gtk_label_set_xalign(ui.status, 0);
-    gtk_box_append(GTK_BOX(box), GTK_WIDGET(ui.status));
+    gtk_widget_set_hexpand(GTK_WIDGET(ui.url), TRUE);
+    auto *viewer_link = GTK_BOX(gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8));
+    gtk_box_append(viewer_link, GTK_WIDGET(ui.url));
+    ui.copy = icon_button(ActionIcon::copy, "Copy URL");
+    gtk_box_append(viewer_link, ui.copy);
+    g_signal_connect(ui.copy, "clicked", G_CALLBACK(+[](GtkButton *button, gpointer data) {
+        auto &ui = *static_cast<Window *>(data);
+        auto *clipboard = gtk_widget_get_clipboard(GTK_WIDGET(button));
+        gdk_clipboard_set_text(clipboard, gtk_editable_get_text(GTK_EDITABLE(ui.url)));
+        status(ui, "Viewer URL copied.");
+    }), &ui);
+    gtk_box_append(GTK_BOX(box), GTK_WIDGET(viewer_link));
     refresh(ui);
     active(ui, false);
     gtk_window_present(window);

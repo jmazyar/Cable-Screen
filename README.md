@@ -8,7 +8,7 @@ Download the x64 or ARM64 archive for your host from [GitHub Releases](https://g
 
 | Host | How to run |
 | --- | --- |
-| Windows 10/11 x64 or Windows 11 ARM64 | Extract the ZIP and open **CableScreen.exe**. Move the entire folder together with its DLLs. |
+| Windows 10/11 x64 or Windows 11 ARM64 | Extract the ZIP and open **CableScreen.exe**. Move the entire folder together with its DLLs. Use **CableScreenHost.exe** for terminal commands and scripts. |
 | macOS 15 or newer | Extract the ZIP and open **CableScreen.app**. The build is ad hoc signed. Grant Screen & System Audio Recording access when macOS prompts. |
 | Linux | Extract the tarball and run **CableScreen**. The build targets Ubuntu 24.04 or compatible systems. It uses the system GTK, X11, PipeWire, and portal libraries. |
 
@@ -60,7 +60,7 @@ ctest --test-dir build --output-on-failure
 cmake --install build --prefix dist/CableScreen
 ```
 
-The [GitHub Actions workflow](.github/workflows/desktop-build.yml) packages artifacts on pushes, pull requests, and manual runs. Pushing a version tag such as `v1.0.0` publishes a GitHub Release after all six builds pass. The installed browser page is embedded in the executable.
+The [GitHub Actions workflow](.github/workflows/desktop-build.yml) packages artifacts on pushes, pull requests, and manual runs. Pushing a version tag such as `v1.0.0` publishes a GitHub Release after all six builds pass. To rebuild an existing tag and attach any missing archives, run **Build CableScreen** from the default branch and enter the tag in **release_tag**. The installed browser page is embedded in the executable.
 
 ## Command line
 

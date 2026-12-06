@@ -2,5 +2,7 @@
 <gresources>
   <gresource prefix="/com/cablescreen">
     <file>viewer.html</file>
+    <file alias="icons/128x128/apps/com.cablescreen.host.png">assets/cablescreen.png</file>
+    <file alias="window.css">src/window.css</file>
   </gresource>
 </gresources>

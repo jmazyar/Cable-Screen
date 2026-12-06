@@ -12,7 +12,7 @@ set(resource "${CMAKE_CURRENT_BINARY_DIR}/viewer-resource.cpp")
 add_custom_command(OUTPUT "${resource}"
     COMMAND "${GLIB_COMPILE_RESOURCES}" --generate-source --target "${resource}"
         --sourcedir "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/src/resources.xml"
-    DEPENDS src/resources.xml viewer.html VERBATIM)
+    DEPENDS src/resources.xml viewer.html assets/cablescreen.png src/window.css VERBATIM)
 
 add_library(viewer-resource OBJECT "${resource}")
 pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0)
@@ -24,6 +24,16 @@ target_link_libraries(host-objects PUBLIC PkgConfig::GTK PkgConfig::SOUP JPEG::J
 add_executable(CableScreen $<TARGET_OBJECTS:viewer-resource>)
 target_link_libraries(CableScreen PRIVATE host-objects)
 if(WIN32)
+    find_program(CMAKE_RC_COMPILER NAMES windres llvm-windres REQUIRED)
+    enable_language(RC)
+    configure_file(packaging/windows-icon.rc.in windows-icon.rc @ONLY)
+    target_sources(CableScreen PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/windows-icon.rc")
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/windows-icon.rc" PROPERTIES
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/cablescreen.ico")
+    if(CMAKE_RC_COMPILER MATCHES "llvm-windres" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
+        set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/windows-icon.rc" PROPERTIES
+            COMPILE_OPTIONS "--target=aarch64-w64-mingw32")
+    endif()
     pkg_check_modules(JSON REQUIRED IMPORTED_TARGET json-glib-1.0)
     target_sources(host-objects PRIVATE src/windows.cpp)
     target_compile_definitions(host-objects PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
@@ -34,6 +44,8 @@ if(WIN32)
     install(TARGETS CableScreenHost RUNTIME DESTINATION .)
     install(FILES driver/Manage-Driver.ps1 DESTINATION driver)
 elseif(APPLE)
+    target_sources(CableScreen PRIVATE assets/cablescreen.icns)
+    set_source_files_properties(assets/cablescreen.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     enable_language(OBJCXX)
     target_sources(host-objects PRIVATE src/macos.mm)
     set_source_files_properties(src/macos.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc;-fblocks")
@@ -48,6 +60,8 @@ elseif(APPLE)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11 xrandr)
     pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET libportal>=0.7 gstreamer-app-1.0 gstreamer-video-1.0)
+    install(FILES assets/cablescreen.png DESTINATION share/icons/hicolor/128x128/apps
+        RENAME com.cablescreen.host.png)
     target_sources(host-objects PRIVATE src/linux.cpp)
     target_link_libraries(host-objects PUBLIC PkgConfig::X11 PkgConfig::WAYLAND)
 else()

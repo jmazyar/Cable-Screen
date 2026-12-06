@@ -6,6 +6,8 @@
   <string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
   <key>CFBundleIdentifier</key>
   <string>${MACOSX_BUNDLE_GUI_IDENTIFIER}</string>
+  <key>CFBundleIconFile</key>
+  <string>cablescreen.icns</string>
   <key>CFBundleName</key>
   <string>CableScreen</string>
   <key>CFBundlePackageType</key>
