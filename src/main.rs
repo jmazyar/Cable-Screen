@@ -193,7 +193,7 @@ struct App {
 impl App {
     fn new(logo: image::Handle) -> Self {
         let adapters = network::adapters();
-        let adapter = adapters.first().cloned();
+        let adapter = default_adapter(&adapters);
         Self {
             logo,
             tab: Tab::Host,
@@ -420,7 +420,7 @@ impl App {
                     .as_ref()
                     .zip(selected.as_ref())
                     .is_some_and(|(previous, selected)| previous.same_interface(selected));
-                self.adapter = selected.or_else(|| adapters.first().cloned());
+                self.adapter = selected.or_else(|| default_adapter(&adapters));
                 self.adapters = adapters;
                 self.viewer_candidates = candidates;
                 if self.monitor.as_ref().is_some_and(|m| !monitors.contains(m)) {
@@ -950,6 +950,13 @@ impl App {
         .height(Length::Fill)
         .into()
     }
+}
+
+fn default_adapter(adapters: &[Adapter]) -> Option<Adapter> {
+    adapters
+        .iter()
+        .find(|adapter| !adapter.address.is_unspecified())
+        .cloned()
 }
 
 fn chooser<'a, T: ToString + PartialEq + Clone + 'a>(

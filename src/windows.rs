@@ -51,7 +51,7 @@ fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
 
 pub fn network_interfaces() -> Vec<(u32, String, String)> {
     use windows_sys::Win32::NetworkManagement::IpHelper::{
-        GetIfTable2, IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211, MIB_IF_ROW2, MIB_IF_TABLE2,
+        GetIfTable2, MIB_IF_ROW2, MIB_IF_TABLE2,
     };
     let decode = |buffer: &[u16]| {
         let end = buffer
@@ -72,7 +72,6 @@ pub fn network_interfaces() -> Vec<(u32, String, String)> {
         let rows = std::slice::from_raw_parts(first, (*table).NumEntries as usize);
         let interfaces = rows
             .iter()
-            .filter(|row| matches!(row.Type, IF_TYPE_ETHERNET_CSMACD | IF_TYPE_IEEE80211))
             .map(|row| {
                 (
                     row.InterfaceIndex,

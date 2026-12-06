@@ -38,9 +38,13 @@ jobs:
       - name: Build, test and stage
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ErrorActionPreference = 'Stop'
+          Set-Location -LiteralPath $env:GITHUB_WORKSPACE
+          $env:CARGO_TARGET_DIR = Join-Path $env:GITHUB_WORKSPACE 'target'
           cargo test --locked --target ${{ matrix.target }}
           cargo build --locked --release --target ${{ matrix.target }}
-          $out = 'target/${{ matrix.target }}/release'
+          $out = Join-Path $env:CARGO_TARGET_DIR '${{ matrix.target }}/release'
           New-Item -ItemType Directory -Force dist/CableScreen/driver | Out-Null
           Copy-Item "$out/CableScreen.exe", "$out/CableScreenHost.exe" dist/CableScreen/
           Copy-Item driver/Manage-Driver.ps1 dist/CableScreen/driver/

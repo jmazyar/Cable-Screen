@@ -24,6 +24,10 @@ impl fmt::Display for Adapter {
 }
 
 impl Adapter {
+    fn is_thunderbolt(&self) -> bool {
+        is_thunderbolt(&self.name) || self.label.as_deref().is_some_and(is_thunderbolt)
+    }
+
     fn without_ipv4(name: String) -> Self {
         Self {
             name,
@@ -45,6 +49,11 @@ impl Adapter {
         }
         self.name == other.name
     }
+}
+
+fn is_thunderbolt(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.contains("thunderbolt") || name.contains("usb4") || name.contains("usb 4")
 }
 
 fn from_interfaces(interfaces: Vec<if_addrs::Interface>) -> Vec<Adapter> {
@@ -95,25 +104,25 @@ pub fn adapters() -> Vec<Adapter> {
     let mut list = from_interfaces(if_addrs::get_if_addrs().unwrap_or_default());
     #[cfg(windows)]
     for (index, alias, description) in crate::windows::network_interfaces() {
-        let detail = description.to_ascii_lowercase();
-        let cable = detail.contains("thunderbolt") || detail.contains("usb4");
-        let label =
-            if cable && !alias.to_ascii_lowercase().contains(&detail) && alias != description {
-                Some(format!("{alias} · {description}"))
-            } else {
-                None
-            };
+        if !is_thunderbolt(&alias) && !is_thunderbolt(&description) {
+            continue;
+        }
+        let label = if is_thunderbolt(&alias) {
+            alias.clone()
+        } else {
+            format!("{alias} · {description}")
+        };
         let mut found = false;
         for entry in &mut list {
             if entry.index == Some(index) || entry.name == alias {
-                entry.label.clone_from(&label);
+                entry.label = Some(label.clone());
                 found = true;
             }
         }
         if !found {
             let mut adapter = Adapter::without_ipv4(alias);
             adapter.index = Some(index);
-            adapter.label = label;
+            adapter.label = Some(label);
             list.push(adapter);
         }
     }
@@ -136,27 +145,47 @@ pub fn adapters() -> Vec<Adapter> {
     #[cfg(target_os = "linux")]
     if let Ok(interfaces) = std::fs::read_dir("/sys/class/net") {
         for entry in interfaces.flatten() {
-            if let Ok(name) = entry.file_name().into_string()
-                && name.starts_with("thunderbolt")
-                && !list.iter().any(|adapter| adapter.name == name)
-            {
-                list.push(Adapter::without_ipv4(name));
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            let thunderbolt_driver = std::fs::read_link(entry.path().join("device/driver"))
+                .is_ok_and(|driver| {
+                    driver
+                        .file_name()
+                        .is_some_and(|name| name == "thunderbolt-net")
+                });
+            if !is_thunderbolt(&name) && !thunderbolt_driver {
+                continue;
+            }
+            if !list.iter().any(|adapter| adapter.name == name) {
+                list.push(Adapter::without_ipv4(name.clone()));
+            }
+            for entry in list.iter_mut().filter(|adapter| adapter.name == name) {
+                if !is_thunderbolt(&name) {
+                    entry.label = Some(format!("Thunderbolt · {name}"));
+                }
             }
         }
     }
-    list.sort_by(|a, b| {
-        (a.address.is_unspecified(), !a.preferred, &a.name, a.address).cmp(&(
-            b.address.is_unspecified(),
-            !b.preferred,
-            &b.name,
-            b.address,
-        ))
-    });
+    sort_visible_adapters(&mut list);
     list.push(Adapter {
         address: Ipv4Addr::LOCALHOST,
         ..Adapter::without_ipv4("Loopback".into())
     });
     list
+}
+
+fn sort_visible_adapters(list: &mut Vec<Adapter>) {
+    list.retain(|adapter| adapter.is_thunderbolt() || adapter.preferred);
+    list.sort_by_cached_key(|adapter| {
+        (
+            !adapter.is_thunderbolt(),
+            adapter.address.is_unspecified(),
+            !adapter.preferred,
+            adapter.name.clone(),
+            adapter.address,
+        )
+    });
 }
 
 #[cfg(target_os = "macos")]
@@ -306,5 +335,22 @@ mod tests {
         assert_eq!(configured[0].address, address);
         assert_eq!(configured[0].mask, Ipv4Addr::new(255, 255, 0, 0));
         assert!(without_address[0].same_interface(&configured[0]));
+    }
+
+    #[test]
+    fn prioritizes_thunderbolt_and_hides_other_unconfigured_adapters() {
+        let ethernet = Adapter {
+            address: Ipv4Addr::new(192, 168, 1, 2),
+            preferred: true,
+            ..Adapter::without_ipv4("Ethernet".into())
+        };
+        let thunderbolt = Adapter {
+            label: Some("Thunderbolt Bridge".into()),
+            ..Adapter::without_ipv4("bridge0".into())
+        };
+        let inactive = Adapter::without_ipv4("Inactive Wi-Fi".into());
+        let mut list = vec![ethernet.clone(), inactive, thunderbolt.clone()];
+        sort_visible_adapters(&mut list);
+        assert_eq!(list, [thunderbolt, ethernet]);
     }
 }
