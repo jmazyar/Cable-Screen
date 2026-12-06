@@ -118,7 +118,9 @@ target_link_libraries(host-objects PUBLIC ws2_32 iphlpapi user32 gdi32 ole32
     uuid bcrypt shell32 comdlg32 imm32)
 set_target_properties(CableScreen PROPERTIES WIN32_EXECUTABLE TRUE)
 
-install(TARGETS CableScreen RUNTIME DESTINATION . BUNDLE DESTINATION . COMPONENT CableScreen)
+install(TARGETS CableScreen
+    RUNTIME DESTINATION . COMPONENT CableScreen
+    BUNDLE DESTINATION . COMPONENT CableScreen)
 include(CTest)
 if(BUILD_TESTING)
     add_executable(protocol-test src/protocol-test.cpp src/server.cpp $<TARGET_OBJECTS:viewer-resource>)
