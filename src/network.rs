@@ -24,6 +24,12 @@ impl fmt::Display for Adapter {
 }
 
 impl Adapter {
+    #[cfg(windows)]
+    pub fn cable_setup_index(&self) -> Option<u32> {
+        self.index
+            .filter(|_| self.is_thunderbolt() && self.address.is_unspecified())
+    }
+
     fn is_thunderbolt(&self) -> bool {
         is_thunderbolt(&self.name) || self.label.as_deref().is_some_and(is_thunderbolt)
     }

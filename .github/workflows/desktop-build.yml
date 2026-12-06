@@ -48,8 +48,16 @@ jobs:
           New-Item -ItemType Directory -Force dist/CableScreen/driver | Out-Null
           Copy-Item "$out/CableScreen.exe", "$out/CableScreenHost.exe" dist/CableScreen/
           Copy-Item driver/Manage-Driver.ps1 dist/CableScreen/driver/
-          if (Test-Path 'driver/signed/${{ matrix.arch }}/CableScreenVirtualDisplay.inf') {
-            Copy-Item 'driver/signed/${{ matrix.arch }}' dist/CableScreen/driver/ -Recurse
+          $driverSource = 'driver/signed/${{ matrix.arch }}'
+          if (Test-Path -LiteralPath $driverSource -PathType Container) {
+            $driverDestination = 'dist/CableScreen/driver/${{ matrix.arch }}'
+            New-Item -ItemType Directory -Force $driverDestination | Out-Null
+            foreach ($extension in 'inf', 'cat', 'dll') {
+              $file = Join-Path $driverSource "CableScreenVirtualDisplay.$extension"
+              Copy-Item -LiteralPath $file -Destination $driverDestination
+            }
+          } else {
+            Write-Warning "No signed CableScreen driver package for ${{ matrix.arch }}. Virtual Extend requires a separate signed driver."
           }
           & dist/CableScreen/CableScreenHost.exe --version
           Compress-Archive -Path dist/CableScreen -DestinationPath CableScreen-Windows-${{ matrix.arch }}.zip

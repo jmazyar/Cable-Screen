@@ -29,6 +29,7 @@ slint::slint! {
         default-font-size: 17px;
         in-out property <bool> viewer;
         in property <bool> windows-host;
+        in property <bool> can-configure-cable;
         in property <bool> busy;
         in property <bool> hosting;
         in property <bool> viewing;
@@ -50,6 +51,7 @@ slint::slint! {
         in-out property <bool> input;
         in property <bool> confirm-remove;
         callback refresh();
+        callback configure-cable();
         callback adapter-changed();
         callback candidate-selected(string);
         callback start-host();
@@ -89,15 +91,19 @@ slint::slint! {
                         enabled: !root.busy && !root.hosting;
                         selected => { root.adapter-changed(); }
                     }
+                    if root.can-configure-cable : Button {
+                        text: "Set Windows IPv4";
+                        enabled: !root.busy && !root.hosting;
+                        clicked => { root.configure-cable(); }
+                    }
                 }
                 Field {
                     label: "Viewer IPv4";
-                    LineEdit { text <=> root.address; enabled: !root.busy && !root.hosting; }
-                }
-                if root.candidates.length > 1 : Field {
-                    label: "Discovered viewers";
-                    ComboBox {
+                    LineEdit { text <=> root.address; placeholder-text: "Enter viewer IPv4"; enabled: !root.busy && !root.hosting; }
+                    if root.candidates.length > 1 : ComboBox {
                         model: root.candidates;
+                        accessible-label: "Discovered viewers";
+                        min-width: 185px;
                         enabled: !root.busy && !root.hosting;
                         selected(value) => { root.candidate-selected(value); }
                     }
@@ -235,15 +241,22 @@ fn refresh(ui: &Desktop, state: &mut State) {
             .position(|entry| Some(entry.id) == monitor)
             .map_or(0, |index| index as i32 + 1),
     );
-    let candidates = state
-        .adapters
-        .get(index)
-        .map(network::viewer_candidates)
-        .unwrap_or_default();
+    discover_viewers(ui, state, matching.is_some());
+}
+
+fn discover_viewers(ui: &Desktop, state: &mut State, keep_suggestion: bool) {
+    let adapter = selected(&state.adapters, ui.get_adapter_index());
+    #[cfg(windows)]
+    ui.set_can_configure_cable(
+        adapter
+            .and_then(network::Adapter::cable_setup_index)
+            .is_some(),
+    );
+    let candidates = adapter.map(network::viewer_candidates).unwrap_or_default();
     ui.set_candidates(strings(&candidates));
     if let Some(previous) = state.suggested_address.take() {
         if ui.get_address().as_str() == previous {
-            if matching.is_some() && candidates.iter().any(|ip| ip.to_string() == previous) {
+            if keep_suggestion && candidates.iter().any(|ip| ip.to_string() == previous) {
                 state.suggested_address = Some(previous);
             } else {
                 ui.set_address("".into());
@@ -261,8 +274,14 @@ fn refresh(ui: &Desktop, state: &mut State) {
         ui.set_host_status(
             if candidates.len() > 1 {
                 "Choose a discovered viewer or enter an IPv4 address."
+            } else if adapter.is_some_and(|adapter| adapter.address.is_unspecified()) {
+                "This host adapter has no IPv4 address. Configure IPv4, then refresh."
+            } else if adapter.is_some_and(|adapter| adapter.address.is_loopback()) {
+                "Loopback is selected. Leave the viewer address blank for a local test."
+            } else if candidates.is_empty() && ui.get_address().trim().is_empty() {
+                "No viewer IPv4 found on this adapter. Enter it manually or refresh."
             } else {
-                "Adapters and displays refreshed."
+                "Viewer address ready."
             }
             .into(),
         );
@@ -355,14 +374,7 @@ pub fn run() -> anyhow::Result<()> {
         refresh(&ui, state);
     });
     callback!(on_adapter_changed, |ui, state| {
-        if state
-            .suggested_address
-            .take()
-            .is_some_and(|address| ui.get_address().as_str() == address)
-        {
-            ui.set_address("".into());
-        }
-        ui.set_candidates(strings(std::iter::empty::<Ipv4Addr>()));
+        discover_viewers(&ui, state, false);
     });
     callback!(on_candidate_selected, |ui, state, address| {
         state.suggested_address = Some(address.to_string());
@@ -464,7 +476,24 @@ pub fn run() -> anyhow::Result<()> {
     #[cfg(windows)]
     let (driver_tx, driver_rx) = std::sync::mpsc::channel();
     #[cfg(windows)]
+    let (cable_tx, cable_rx) = std::sync::mpsc::channel();
+    #[cfg(windows)]
     {
+        let handle = runtime.handle().clone();
+        callback!(on_configure_cable, |ui, state| {
+            if let Some(index) = selected(&state.adapters, ui.get_adapter_index())
+                .and_then(network::Adapter::cable_setup_index)
+            {
+                ui.set_busy(true);
+                ui.set_host_status(
+                    "Approve the Windows prompt to set a temporary link-local IPv4 address.".into(),
+                );
+                let sender = cable_tx.clone();
+                handle.spawn_blocking(move || {
+                    let _ = sender.send(cablescreen::windows::configure_cable_ipv4(index));
+                });
+            }
+        });
         let handle = runtime.handle().clone();
         callback!(on_driver, |ui, _state, action| {
             if action == 2 && !ui.get_confirm_remove() {
@@ -478,16 +507,15 @@ pub fn run() -> anyhow::Result<()> {
                 handle.spawn_blocking(move || {
                     let result = if action == 2 {
                         cablescreen::windows::manage_driver(None)
+                    } else if action == 0 {
+                        cablescreen::windows::bundled_driver()
+                            .ok_or_else(|| anyhow::anyhow!("This build has no bundled signed driver. Use Choose signed INF with a signed CableScreen driver package."))
+                            .and_then(|path| cablescreen::windows::manage_driver(Some(&path)))
                     } else {
-                        let bundled = (action == 0)
-                            .then(cablescreen::windows::bundled_driver)
-                            .flatten();
-                        match bundled.or_else(|| {
-                            rfd::FileDialog::new()
+                        match rfd::FileDialog::new()
                                 .set_title("Select the signed CableScreen driver INF")
                                 .add_filter("Windows driver INF", &["inf"])
-                                .pick_file()
-                        }) {
+                                .pick_file() {
                             Some(path) => cablescreen::windows::manage_driver(Some(&path)),
                             None => Ok("Driver installation cancelled.".into()),
                         }
@@ -617,6 +645,14 @@ pub fn run() -> anyhow::Result<()> {
         if let Ok(result) = driver_rx.try_recv() {
             ui.set_busy(false);
             ui.set_host_status(result.unwrap_or_else(|error| format!("{error:#}")).into());
+        }
+        #[cfg(windows)]
+        if let Ok(result) = cable_rx.try_recv() {
+            ui.set_busy(false);
+            match result {
+                Ok(()) => refresh(&ui, &mut state),
+                Err(error) => ui.set_host_status(format!("{error:#}").into()),
+            }
         }
     });
     let result = slint::run_event_loop_until_quit();

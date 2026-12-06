@@ -45,6 +45,77 @@ use crate::streaming::{Feed, Geometry};
 
 const DRIVER_INF: &str = "CableScreenVirtualDisplay.inf";
 
+pub fn configure_cable_ipv4(index: u32) -> Result<()> {
+    let exe = wide(std::env::current_exe()?);
+    let args = wide(format!("--cable-ipv4-helper {index}"));
+    let process =
+        launch_elevated(&exe, &args).context("Approve the Windows prompt to configure IPv4.")?;
+    ensure!(
+        process.wait()? == 0,
+        "Could not configure IPv4. Check that the selected Thunderbolt or USB4 adapter is connected and has no IPv4 address."
+    );
+    Ok(())
+}
+
+pub fn assign_cable_ipv4(index: u32) -> Result<()> {
+    use windows_sys::Win32::{
+        NetworkManagement::{
+            IpHelper::{
+                CreateUnicastIpAddressEntry, DeleteUnicastIpAddressEntry, GetIfEntry2,
+                GetUnicastIpAddressEntry, InitializeUnicastIpAddressEntry, MIB_IF_ROW2,
+                MIB_UNICASTIPADDRESS_ROW,
+            },
+            Ndis::MediaConnectStateConnected,
+        },
+        Networking::WinSock::{IpDadStatePreferred, IpDadStateTentative, SOCKADDR_IN},
+    };
+    ensure!(
+        crate::network::adapters()
+            .iter()
+            .any(|adapter| adapter.cable_setup_index() == Some(index)),
+        "Select a Thunderbolt or USB4 adapter without an IPv4 address."
+    );
+    let mut interface = MIB_IF_ROW2 {
+        InterfaceIndex: index,
+        ..Default::default()
+    };
+    ensure!(
+        unsafe { GetIfEntry2(&mut interface) } == 0
+            && interface.MediaConnectState == MediaConnectStateConnected,
+        "Connect the Thunderbolt or USB4 cable first."
+    );
+    let mut random = [0; 2];
+    getrandom::fill(&mut random).map_err(|error| anyhow::anyhow!("{error}"))?;
+    let mut row = MIB_UNICASTIPADDRESS_ROW::default();
+    unsafe { InitializeUnicastIpAddressEntry(&mut row) };
+    row.InterfaceIndex = index;
+    row.OnLinkPrefixLength = 16;
+    // RFC 3927 reserves the first and last /24 of 169.254/16.
+    let mut address = SOCKADDR_IN {
+        sin_family: AF_INET,
+        ..Default::default()
+    };
+    address.sin_addr.S_un.S_addr = u32::from_ne_bytes([169, 254, 1 + random[0] % 254, random[1]]);
+    row.Address.Ipv4 = address;
+    let status = unsafe { CreateUnicastIpAddressEntry(&row) };
+    ensure!(status == 0, "Windows rejected the IPv4 address ({status}).");
+    for _ in 0..20 {
+        let status = unsafe { GetUnicastIpAddressEntry(&mut row) };
+        if status != 0 {
+            break;
+        }
+        if row.DadState == IpDadStatePreferred {
+            return Ok(());
+        }
+        if row.DadState != IpDadStateTentative {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    unsafe { DeleteUnicastIpAddressEntry(&row) };
+    bail!("Windows could not confirm a unique link-local address. Try again.")
+}
+
 fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
     value.as_ref().encode_wide().chain([0]).collect()
 }

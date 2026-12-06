@@ -52,6 +52,9 @@ struct Arguments {
     #[cfg(windows)]
     #[arg(long, hide = true)]
     virtual_helper: Option<String>,
+    #[cfg(windows)]
+    #[arg(long, hide = true)]
+    cable_ipv4_helper: Option<u32>,
 }
 
 pub fn main() -> ExitCode {
@@ -68,6 +71,9 @@ pub fn main() -> ExitCode {
 fn run(args: Arguments) -> Result<()> {
     #[cfg(windows)]
     {
+        if let Some(index) = args.cable_ipv4_helper {
+            return crate::windows::assign_cable_ipv4(index);
+        }
         if let Some(session) = args.virtual_helper {
             return crate::windows::virtual_helper(&session);
         }

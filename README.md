@@ -45,9 +45,11 @@ Choose **Minimize to tray** to hide the window while streaming continues. Use **
 
 ## Windows virtual display driver
 
+For a direct Thunderbolt or USB4 connection, select the Windows adapter. If it has no IPv4 address and the Mac has a self-assigned `169.254.x.x` address, click **Set Windows IPv4** and approve the administrator prompt. CableScreen adds a temporary link-local address and refreshes the adapter list. If the Mac does not appear in viewer discovery, enter its Thunderbolt IPv4 address in **Viewer IPv4**.
+
 Use **Existing extended display** for a physical secondary monitor. **Virtual Extend** creates a temporary software monitor on Windows 11 and requires a signed CableScreen driver package for the host’s architecture.
 
-Click **Install driver**. If the signed INF, CAT, and DLL are already in `driver/x64` or `driver/arm64` next to the executable, CableScreen uses those files. Otherwise it asks you to choose `CableScreenVirtualDisplay.inf` from the signed package. Approve Windows’ administrator prompt. Then choose **Virtual Extend** and start the stream. Windows prompts to elevate the helper that owns the virtual monitor. Stopping the stream removes the temporary monitor and leaves the driver installed.
+Click **Install driver** to use the signed INF, CAT, and DLL bundled in `driver/x64` or `driver/arm64` next to the executable. If your build has no bundled package, use **Choose signed INF** and select `CableScreenVirtualDisplay.inf` from a signed package for your Windows architecture. Approve Windows’ administrator prompt. Then choose **Virtual Extend** and start the stream. Windows prompts to elevate the helper that owns the virtual monitor. Stopping the stream removes the temporary monitor and leaves the driver installed.
 
 To uninstall, stop the stream, click **Remove driver**, then **Confirm removal**, and approve Windows’ prompt. CableScreen removes its own driver package.
 
