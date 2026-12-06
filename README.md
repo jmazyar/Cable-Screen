@@ -1,68 +1,76 @@
-﻿# CableScreen
+# CableScreen
 
-CableScreen streams a Windows desktop to macOS over a local network. Use a Mac browser to mirror the primary Windows display or view a second desktop, play Windows audio, and optionally control the desktop with the Mac keyboard and mouse.
+CableScreen streams a desktop to a browser over a local network. The host is a native C++ desktop application with a GTK 4 interface. The browser viewer is served by the host and opens without installing a viewer app.
 
-## Requirements
+## Download and run
 
-- **Windows host:** Python 3 and an active desktop session. The included launcher creates a local virtual environment and installs the streaming dependencies.
-- **Mac viewer:** Safari or Chrome and a network connection to the Windows host.
-- **Extended desktop:** Use an existing Windows secondary display or build and install the CableScreen virtual display driver. The virtual display driver targets Windows 11. This repository contains its source.
+GitHub Actions builds x64 and ARM64 archives for Windows, macOS, and Linux. Open a successful **Build CableScreen** run under **Actions** and download the archive for your host.
 
-## Connect Windows and macOS
+| Host | How to run |
+| --- | --- |
+| Windows 10/11 x64 or Windows 11 ARM64 | Extract the ZIP and open **CableScreen.exe**. Move the entire folder together with its DLLs. |
+| macOS 15 or newer | Extract the ZIP and open **CableScreen.app**. The build is ad hoc signed. Grant Screen & System Audio Recording access when macOS prompts. |
+| Linux | Extract the tarball and run **CableScreen**. The build targets Ubuntu 24.04 or compatible systems. It uses the system GTK, X11, PipeWire, and portal libraries. |
 
-Use a direct Ethernet link, a compatible Thunderbolt networking link, or a trusted local network. A direct Thunderbolt connection works when Windows exposes a USB4 or Thunderbolt network adapter and macOS shows a connected Thunderbolt Bridge. The cable carries network traffic to the browser.
+On Ubuntu 24.04, install the runtime libraries if they are missing.
 
-On Windows, run `ipconfig` to identify the adapter and its IPv4 address. On the Mac, open **System Settings → Network**, select the connection, and note its IPv4 address. Self-assigned `169.254.x.x` addresses can work when both computers have one on the direct connection. If needed, assign unused addresses on the same subnet to the two cable interfaces, with no gateway or DNS on those interfaces.
+```sh
+sudo apt install libgtk-4-1 libsoup-3.0-0 libjpeg-turbo8 libx11-6 libxrandr2 libportal1 \
+  libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 gstreamer1.0-plugins-base
+```
 
-## Start CableScreen
+On Wayland, also install `gstreamer1.0-pipewire` and use a running PipeWire service and your compositor's XDG Desktop Portal ScreenCast backend. The system picker selects the display.
 
-1. On Windows, double-click **Start-CableScreen.bat**. It uses your installed Python to create a local environment and install the streaming dependencies.
-2. Select the Windows network adapter connected to the Mac and enter the Mac's IPv4 address.
-3. Choose a display mode and click **Start**.
+## Start a stream
 
-   | Mode | Windows display |
-   | --- | --- |
-   | Mirror | The main display by default. |
-   | Existing display | An existing secondary display, such as a monitor or display emulator. Use **Settings → Extend Windows desktop** if necessary. |
-   | Extend | A temporary CableScreen virtual monitor. Available after the signed CableScreen driver package described below is staged. |
+1. Connect the host and viewer to the same trusted network. Direct Ethernet or a supported Thunderbolt networking link also works.
+2. Select the host network adapter and enter the viewer device's IPv4 address. For a test on the host itself, select **Loopback** and leave the viewer address blank.
+3. Choose **Mirror** or **Existing display** and click **Start**. On Wayland, choose a display in the system picker.
+4. Copy the viewer URL into a browser on the viewer device. Select **Fullscreen** to fill the display.
 
-4. Open the URL shown by the Windows launcher in Safari or Chrome on the Mac. The stream connects automatically. Select **Fullscreen** to fill the display.
-5. For audio, leave **Windows audio** selected on the host and click **Enable audio** in the browser. For input, select **Allow Mac keyboard and mouse** before starting, then click **Control Windows** and focus the picture in the browser.
+The stream preserves the display's aspect ratio and defaults to a maximum size of 2560×1600. If the viewer cannot connect, check that the host firewall allows TCP port 8765 on the chosen adapter from the viewer address. The stream and remote input use unencrypted HTTP, so use a trusted network.
 
-The stream defaults to a maximum of **2560×1600**. Set the Windows display to the intended resolution and select a matching stream setting. The viewer preserves the aspect ratio. Audio captures the Windows default playback device. Keyboard and mouse input goes to the Windows desktop session, with browser and OS shortcuts subject to interception.
+On Windows, **Windows audio** streams the default playback device. Click **Enable audio** in the browser. Enable **Allow remote keyboard and mouse** on the host and click **Control Windows** in the browser to send input. Audio and remote input are currently Windows features.
 
-If the Mac can reach the PC but the viewer does not load, verify the adapter address and whether Windows Firewall permits inbound TCP port 8765 on that interface from the Mac's address. The stream and input use unencrypted HTTP, so use a trusted network.
+## Windows virtual display driver
 
-## CableScreen virtual display driver
+For an extended desktop, use an existing secondary display or install the optional signed CableScreen driver. The driver requires Windows 11 and is built separately from the desktop app. The [driver project](driver/CableScreenVirtualDisplay.vcxproj) is based on Microsoft's IddCx sample. The [Microsoft Public License](driver/LICENSE) applies to the driver source derived from that sample.
 
-The [native driver project](driver/CableScreenVirtualDisplay.vcxproj) is a Windows 11 user-mode IddCx driver derived from Microsoft's [indirect display sample](https://github.com/microsoft/Windows-driver-samples/tree/d5569c08aa2818c6240744bb47a00f67f20fdb54/video/IndirectDisplay). It defines one CableScreen monitor with 2560×1600, 1920×1200 and 1280×800 modes at 60 Hz. The [Microsoft Public License](driver/LICENSE) applies to the driver source derived from that sample.
+Build the driver from Visual Studio Developer PowerShell with Desktop development with C++ and a matching Windows SDK and WDK.
 
-The repository contains source. To build the driver package, use Visual Studio with Desktop development with C++, a matching Windows SDK and Windows Driver Kit. From a Visual Studio Developer PowerShell:
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\driver\Build-Driver.ps1 -Platform x64
+```
 
-    powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\driver\Build-Driver.ps1 -Platform x64
+Use `-Platform ARM64` for ARM64. Submit the output for [Windows driver signing](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/driver-signing). In CableScreen, click **Install virtual display driver** and choose the signed package's `CableScreenVirtualDisplay.inf`. Use **Extend with CableScreen driver** for a virtual display. Stopping the stream closes the software device and leaves the driver staged. Use **Remove driver** to uninstall it.
 
-Use `-Platform ARM64` for an ARM64 Windows host. The build outputs an unsigned driver package for submission to the [Windows driver signing process](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/driver-signing). Windows must accept the signed catalog and its INF and DLL. On the host, use **Settings → Install CableScreen driver** and select the signed package's `CableScreenVirtualDisplay.inf`. The Windows administrator prompt applies to driver installation.
+## Build from source
 
-Use **Settings → Check driver** after staging the package, then select **Extend** and start the stream. CableScreen creates the software device for that run, requests the Windows extended layout if needed, and selects the CableScreen monitor by its own monitor ID. When the streaming process stops, Windows removes the temporary monitor. The driver package stays staged for future sessions.
+Use CMake, a C++20 compiler, GTK 4, libsoup 3, libjpeg, pkg-config, and `glib-compile-resources`. On Windows, use an MSYS2 CLANG64 or CLANGARM64 shell and install JSON-GLib. On macOS, install GTK 4, libsoup, and jpeg-turbo through Homebrew. On Ubuntu, install the development dependencies below.
 
-### Remove the driver
+```sh
+sudo apt install build-essential cmake pkg-config libgtk-4-dev libsoup-3.0-dev libjpeg-dev \
+  libx11-dev libxrandr-dev libportal-dev libgstreamer-plugins-base1.0-dev
+```
 
-1. Stop **Extend** in every CableScreen window.
-2. Select **Settings → Remove CableScreen driver** and approve the Windows prompt. On an administrator PowerShell, the equivalent is:
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+cmake --install build --prefix dist/CableScreen
+```
 
-       powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\driver\Manage-Driver.ps1 -Action Remove
-
-The removal tool clears the inactive CableScreen device entry and uninstalls matching CableScreen display packages from the Windows driver store. It checks the provider, class, and original INF name. Mirror and a physically attached extended display remain available.
+The [GitHub Actions workflow](.github/workflows/desktop-build.yml) packages artifacts on pushes, pull requests, and manual runs. The installed browser page is embedded in the executable.
 
 ## Command line
 
-The example addresses below are placeholders. Use the actual host and viewer IPv4 addresses for your connection.
+Passing options starts the host without its GTK window. On Windows, run `CableScreenHost.exe` from the extracted folder. On macOS, use `CableScreen.app/Contents/MacOS/CableScreen` as the executable.
 
-```powershell
-.\.venv\Scripts\python.exe host.py --bind 192.0.2.10 --viewer-ip 192.0.2.20 --mirror --audio --input
-.\.venv\Scripts\python.exe host.py --bind 192.0.2.10 --viewer-ip 192.0.2.20 --virtual-display
-.\.venv\Scripts\python.exe host.py --list-monitors
-.\.venv\Scripts\python.exe -m unittest -v
+```sh
+./CableScreen --help
+./CableScreen --list-monitors
+./CableScreen --mirror --bind 192.0.2.10 --viewer-ip 192.0.2.20
+./CableScreen --extended --monitor 2
 ```
 
-Choose **List displays** or `--list-monitors` to find the capture index if there are multiple active secondary displays. Existing display mode accepts `--monitor <index>`. The CableScreen driver mode chooses its monitor automatically.
+The example addresses are placeholders. On Wayland, use the system picker instead of `--monitor` or `--extended`.

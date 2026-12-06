@@ -1,0 +1,122 @@
+name: Build CableScreen
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    timeout-minutes: 30
+    name: Windows ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: windows-2022, msystem: CLANG64, prefix: mingw-w64-clang-x86_64 }
+          - { arch: arm64, runner: windows-11-arm, msystem: CLANGARM64, prefix: mingw-w64-clang-aarch64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.msystem }}
+          update: true
+          install: >-
+            ${{ matrix.prefix }}-clang
+            ${{ matrix.prefix }}-llvm
+            ${{ matrix.prefix }}-cmake
+            ${{ matrix.prefix }}-ninja
+            ${{ matrix.prefix }}-pkgconf
+            ${{ matrix.prefix }}-gtk4
+            ${{ matrix.prefix }}-libsoup3
+            ${{ matrix.prefix }}-json-glib
+            ${{ matrix.prefix }}-libjpeg-turbo
+      - name: Build, test and stage
+        shell: msys2 {0}
+        run: |
+          set -e
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+          cmake --install build --prefix dist/CableScreen
+          bash packaging/windows.sh dist/CableScreen
+      - name: Check packaged executable and archive it
+        shell: pwsh
+        run: |
+          $process = Start-Process -FilePath 'dist/CableScreen/CableScreen.exe' -ArgumentList '--version' -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "Packaged CableScreen exited with $($process.ExitCode)" }
+          & dist/CableScreen/CableScreenHost.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "Packaged command-line host exited with $LASTEXITCODE" }
+          Compress-Archive -Path dist/CableScreen -DestinationPath CableScreen-Windows-${{ matrix.arch }}.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          path: CableScreen-Windows-${{ matrix.arch }}.zip
+          archive: false
+          if-no-files-found: error
+
+  macos:
+    timeout-minutes: 90
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: macos-15-intel }
+          - { arch: arm64, runner: macos-15 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install build dependencies
+        run: brew install gtk4 libsoup jpeg-turbo dylibbundler
+      - name: Build and test
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+      - name: Bundle and archive
+        run: |
+          cmake --install build --prefix dist
+          bash packaging/macos.sh dist/CableScreen.app
+          dist/CableScreen.app/Contents/MacOS/CableScreen --version
+          ditto -c -k --sequesterRsrc --keepParent dist/CableScreen.app CableScreen-macOS-${{ matrix.arch }}.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          path: CableScreen-macOS-${{ matrix.arch }}.zip
+          archive: false
+          if-no-files-found: error
+
+  linux:
+    timeout-minutes: 20
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libsoup-3.0-dev libjpeg-dev \
+            libx11-dev libxrandr-dev libportal-dev libgstreamer-plugins-base1.0-dev xvfb xauth
+      - name: Build, test and archive
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+          cmake --install build --prefix dist/CableScreen
+          dist/CableScreen/CableScreen --version
+          xvfb-run -a bash packaging/test-x11.sh dist/CableScreen/CableScreen
+          tar -czf CableScreen-Linux-${{ matrix.arch }}.tar.gz -C dist CableScreen
+      - uses: actions/upload-artifact@v7
+        with:
+          path: CableScreen-Linux-${{ matrix.arch }}.tar.gz
+          archive: false
+          if-no-files-found: error
