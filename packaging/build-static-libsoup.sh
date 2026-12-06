@@ -19,7 +19,7 @@ CC=clang meson setup "$work_native/build" "$work_native/libsoup-$version" \
     --prefix="$prefix" --libdir=lib --buildtype=release --wrap-mode=nodownload \
     --default-library=static -Dprefer_static=true \
     '-Dc_args=-DNGHTTP2_STATICLIB -DPSL_STATIC -DGLIB_STATIC_COMPILATION -DGOBJECT_STATIC_COMPILATION -DGIO_STATIC_COMPILATION -DGMODULE_STATIC_COMPILATION' \
-    -Dtests=false -Dtls_check=true -Dintrospection=disabled -Dvapi=disabled \
+    -Dtests=false -Dtls_check=false -Dintrospection=disabled -Dvapi=disabled \
     -Ddocs=disabled -Dautobahn=disabled -Dsysprof=disabled -Dgssapi=disabled \
     -Dntlm=disabled -Dbrotli=disabled -Dzstd=disabled -Dpkcs11_tests=disabled
 meson compile -C "$work_native/build"
