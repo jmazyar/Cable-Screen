@@ -107,7 +107,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgstreamer-plugins-base1.0-dev libxkbcommon-dev libxkbcommon-x11-0 xvfb xauth
+          sudo apt-get install -y --no-install-recommends libfontconfig1-dev libgstreamer-plugins-base1.0-dev libxkbcommon-dev libxkbcommon-x11-0 xvfb xauth
       - name: Build, test and archive
         run: |
           cargo test --locked
@@ -137,11 +137,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: CableScreen-*
+          pattern: CableScreen-Windows-*
           path: release-assets
           merge-multiple: true
           skip-decompress: true
-      - name: Publish the six platform archives
+      - name: Publish Windows archives
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

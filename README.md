@@ -1,12 +1,12 @@
 # CableScreen
 
-CableScreen shares a desktop over a local network. Run the Rust and Iced desktop app as a **Host** or a **Viewer**, or open the host URL in a browser.
+CableScreen shares a desktop over a local network. Run the Rust and Slint desktop app as a **Host** or a **Viewer**, or open the host URL in a browser.
 
 ![CableScreen running in Host mode with the Viewer tab available](docs/cablescreen-desktop.jpg)
 
 ## Download and run
 
-Download the x64 or ARM64 archive for your system from [GitHub Releases](https://github.com/jmazyar/cable-screen/releases). Unpack the whole archive before running the app. Development builds are available as artifacts from the [Build CableScreen workflow](https://github.com/jmazyar/cable-screen/actions/workflows/desktop-build.yml).
+Download the Windows x64 or ARM64 archive from [GitHub Releases](https://github.com/jmazyar/cable-screen/releases). Unpack the whole archive before running the app. Development builds for Windows, macOS, and Linux are available as artifacts from the [Build CableScreen workflow](https://github.com/jmazyar/cable-screen/actions/workflows/desktop-build.yml).
 
 | System | Open after unpacking |
 | --- | --- |
@@ -17,7 +17,7 @@ Download the x64 or ARM64 archive for your system from [GitHub Releases](https:/
 On Ubuntu 24.04, install missing runtime libraries with:
 
 ```sh
-sudo apt install libxkbcommon0 libxkbcommon-x11-0 libgstreamer1.0-0 libgstreamer-plugins-base1.0-0
+sudo apt install libfontconfig1 libxkbcommon0 libxkbcommon-x11-0 libgstreamer1.0-0 libgstreamer-plugins-base1.0-0
 ```
 
 Wayland capture additionally needs PipeWire, `gstreamer1.0-pipewire`, `gstreamer1.0-plugins-base`, and an XDG Desktop Portal ScreenCast backend for your compositor.
@@ -64,7 +64,7 @@ Use `-Platform ARM64` for ARM64 and submit the package for [Windows driver signi
 Use a current stable Rust toolchain. On Linux, install the build dependencies:
 
 ```sh
-sudo apt install build-essential pkg-config libxkbcommon-dev libgstreamer-plugins-base1.0-dev
+sudo apt install build-essential pkg-config libfontconfig1-dev libxkbcommon-dev libgstreamer-plugins-base1.0-dev
 ```
 
 ```sh
@@ -84,7 +84,7 @@ git tag -a v1.2.3 -m "CableScreen 1.2.3"
 git push origin v1.2.3
 ```
 
-Track the build under [Actions](https://github.com/jmazyar/cable-screen/actions). When all six builds pass, the workflow attaches the Windows, macOS, and Linux archives for x64 and ARM64 to the [release](https://github.com/jmazyar/cable-screen/releases). To fill in missing assets for an existing Rust release, run **Build CableScreen** from `main` with that tag in **release_tag**.
+Track the build under [Actions](https://github.com/jmazyar/cable-screen/actions). When the Windows builds pass, the workflow attaches the Windows x64 and ARM64 archives to the [release](https://github.com/jmazyar/cable-screen/releases). To fill in missing assets for an existing Rust release, run **Build CableScreen** from `main` with that tag in **release_tag**.
 
 ## Command line
 
