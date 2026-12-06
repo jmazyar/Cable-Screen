@@ -2,6 +2,7 @@
 #include "server.hpp"
 
 #include <gtk/gtk.h>
+#include <algorithm>
 #include <cstdio>
 #include <stdexcept>
 
@@ -57,6 +58,8 @@ struct Window {
     std::unique_ptr<Session> session;
     guint timer = 0;
     bool has_frame = false;
+    bool refreshing_adapters = false;
+    std::string suggested_viewer;
 
     ~Window() {
         if (timer)
@@ -80,16 +83,33 @@ void status(Window &ui, const std::string &message)
     gtk_label_set_text(ui.status, message.c_str());
 }
 
-void refresh(Window &ui)
+void clear_suggestion(Window &ui)
 {
+    if (!ui.suggested_viewer.empty() && ui.suggested_viewer == gtk_editable_get_text(GTK_EDITABLE(ui.viewer)))
+        gtk_editable_set_text(GTK_EDITABLE(ui.viewer), "");
+    ui.suggested_viewer.clear();
+}
+
+void refresh(Window &ui, bool suggest = false)
+{
+    auto selected = gtk_drop_down_get_selected(ui.adapter);
+    auto previous = selected < ui.addresses.size() ? ui.addresses[selected] : Adapter{};
     ui.addresses = adapters();
+    auto match = std::find_if(ui.addresses.begin(), ui.addresses.end(), [&](const Adapter &adapter) {
+        return adapter.name == previous.name && adapter.address == previous.address
+            && adapter.index == previous.index;
+    });
     auto *addresses = gtk_string_list_new(nullptr);
     for (const auto &adapter : ui.addresses) {
         auto title = adapter.name + " (" + adapter.address + ")";
         gtk_string_list_append(addresses, title.c_str());
     }
+    ui.refreshing_adapters = true;
     gtk_drop_down_set_model(ui.adapter, G_LIST_MODEL(addresses));
     g_object_unref(addresses);
+    if (match != ui.addresses.end())
+        gtk_drop_down_set_selected(ui.adapter, guint(match - ui.addresses.begin()));
+    ui.refreshing_adapters = false;
 
     ui.monitors = displays();
     auto *monitors = gtk_string_list_new(nullptr);
@@ -103,6 +123,32 @@ void refresh(Window &ui)
     gtk_drop_down_set_model(ui.monitor, G_LIST_MODEL(monitors));
     g_object_unref(monitors);
     gtk_drop_down_set_selected(ui.monitor, 0);
+
+    if (!suggest)
+        return;
+    clear_suggestion(ui);
+    if (match == ui.addresses.end()) {
+        status(ui, "Select the adapter connected to the viewer, then click Refresh.");
+        return;
+    }
+    if (*gtk_editable_get_text(GTK_EDITABLE(ui.viewer))) {
+        status(ui, "Adapters and displays refreshed. Your viewer address was kept.");
+        return;
+    }
+    if (match->address == "127.0.0.1") {
+        status(ui, "Loopback is selected. Leave the viewer address blank to test on this computer.");
+        return;
+    }
+    auto candidates = viewer_candidates(*match);
+    if (candidates.size() == 1) {
+        ui.suggested_viewer = candidates.front();
+        gtk_editable_set_text(GTK_EDITABLE(ui.viewer), ui.suggested_viewer.c_str());
+        status(ui, "Suggested viewer IP. Verify it on the viewer device before starting.");
+    } else if (candidates.empty()) {
+        status(ui, "No viewer IP found on this adapter. Connect the viewer or enter its IPv4 address.");
+    } else {
+        status(ui, "Multiple devices found on this adapter. Enter the viewer’s IPv4 address.");
+    }
 }
 
 void active(Window &ui, bool enabled)
@@ -297,7 +343,10 @@ void activate(GtkApplication *app, gpointer)
     gtk_widget_set_margin_bottom(box, 18);
     gtk_widget_set_margin_start(box, 18);
     gtk_widget_set_margin_end(box, 18);
-    gtk_window_set_child(window, box);
+    auto *scroll = GTK_SCROLLED_WINDOW(gtk_scrolled_window_new());
+    gtk_scrolled_window_set_policy(scroll, GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    gtk_scrolled_window_set_child(scroll, box);
+    gtk_window_set_child(window, GTK_WIDGET(scroll));
     auto *banner = GTK_BOX(gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14));
     gtk_widget_add_css_class(GTK_WIDGET(banner), "cablescreen-banner");
     auto *logo = gtk_image_new_from_resource("/com/cablescreen/icons/128x128/apps/com.cablescreen.host.png");
@@ -414,6 +463,7 @@ void activate(GtkApplication *app, gpointer)
     gtk_widget_add_css_class(ui.start, "suggested-action");
     ui.stop = icon_button(ActionIcon::stop, "Stop");
     ui.refresh = icon_button(ActionIcon::refresh, "Refresh adapters and displays");
+    gtk_widget_set_tooltip_text(ui.refresh, "Refresh adapters and displays and look up a viewer IP");
     gtk_box_append(buttons, ui.start);
     gtk_box_append(buttons, ui.stop);
     gtk_box_append(buttons, ui.refresh);
@@ -424,7 +474,14 @@ void activate(GtkApplication *app, gpointer)
         stop(*static_cast<Window *>(p));
     }), state);
     g_signal_connect(ui.refresh, "clicked", G_CALLBACK(+[](GtkButton *, gpointer p) {
-        refresh(*static_cast<Window *>(p));
+        refresh(*static_cast<Window *>(p), true);
+    }), state);
+    g_signal_connect(ui.adapter, "notify::selected", G_CALLBACK(+[](GObject *, GParamSpec *, gpointer p) {
+        auto &ui = *static_cast<Window *>(p);
+        if (!ui.refreshing_adapters && !ui.suggested_viewer.empty()) {
+            clear_suggestion(ui);
+            status(ui, "Adapter changed. Click Refresh to look up a viewer IP.");
+        }
     }), state);
 
     ui.url = GTK_ENTRY(gtk_entry_new());

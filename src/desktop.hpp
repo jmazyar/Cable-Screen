@@ -1,6 +1,7 @@
 #pragma once
 
 #include <gdk-pixbuf/gdk-pixbuf.h>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -27,6 +28,8 @@ struct Options {
 struct Adapter {
     std::string name;
     std::string address;
+    std::uint32_t netmask = 0;
+    unsigned index = 0;
 };
 
 using VideoFrame = std::function<void(GdkPixbuf *)>;
@@ -43,6 +46,7 @@ public:
 std::unique_ptr<Desktop> make_desktop();
 std::vector<MonitorInfo> displays();
 std::vector<Adapter> adapters();
+std::vector<std::string> viewer_candidates(const Adapter &);
 MonitorInfo choose_display(const Options &, const std::vector<MonitorInfo> &);
 std::string random_token();
 GBytes *encode_frame(GdkPixbuf *, const Options &);

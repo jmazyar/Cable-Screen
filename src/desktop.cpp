@@ -3,6 +3,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <iphlpapi.h>
+#include <netioapi.h>
 #include <bcrypt.h>
 #else
 #include <arpa/inet.h>
@@ -24,6 +25,10 @@
 #include <cstdlib>
 #include <jpeglib.h>
 #include <stdexcept>
+#ifndef _WIN32
+#include <fstream>
+#include <sstream>
+#endif
 
 MonitorInfo choose_display(const Options &options, const std::vector<MonitorInfo> &available)
 {
@@ -130,8 +135,11 @@ std::vector<Adapter> adapters()
             for (auto *entry = adapter->FirstUnicastAddress; entry; entry = entry->Next) {
                 char address[INET_ADDRSTRLEN];
                 auto *ip = reinterpret_cast<sockaddr_in *>(entry->Address.lpSockaddr);
-                if (InetNtopA(AF_INET, &ip->sin_addr, address, sizeof(address)))
-                    result.push_back({name ? name : "Adapter", address});
+                if (InetNtopA(AF_INET, &ip->sin_addr, address, sizeof(address))) {
+                    unsigned prefix = entry->OnLinkPrefixLength;
+                    auto mask = prefix > 0 && prefix <= 32 ? UINT32_MAX << (32 - prefix) : 0;
+                    result.push_back({name ? name : "Adapter", address, mask, adapter->IfIndex});
+                }
             }
             g_free(name);
         }
@@ -145,13 +153,88 @@ std::vector<Adapter> adapters()
                 continue;
             char address[INET_ADDRSTRLEN];
             auto *ip = reinterpret_cast<sockaddr_in *>(adapter->ifa_addr);
-            if (inet_ntop(AF_INET, &ip->sin_addr, address, sizeof(address)))
-                result.push_back({adapter->ifa_name, address});
+            if (inet_ntop(AF_INET, &ip->sin_addr, address, sizeof(address))) {
+                auto *mask = reinterpret_cast<sockaddr_in *>(adapter->ifa_netmask);
+                result.push_back({adapter->ifa_name, address, mask ? ntohl(mask->sin_addr.s_addr) : 0});
+            }
         }
         freeifaddrs(first);
     }
 #endif
     result.push_back({"Loopback", "127.0.0.1"});
+    return result;
+}
+
+std::vector<std::string> viewer_candidates(const Adapter &adapter)
+{
+    std::vector<std::string> result;
+    in_addr local_address{};
+    if (!adapter.netmask || inet_pton(AF_INET, adapter.address.c_str(), &local_address) != 1)
+        return result;
+    auto local = ntohl(local_address.s_addr);
+    auto mask = adapter.netmask;
+    auto network = local & mask;
+    auto add = [&](const std::string &candidate) {
+        in_addr address{};
+        if (inet_pton(AF_INET, candidate.c_str(), &address) != 1)
+            return;
+        auto ip = ntohl(address.s_addr);
+        bool has_broadcast = (~mask & 3u) == 3u;
+        if (ip == local || (ip & mask) != network || ip == 0 || ip == UINT32_MAX
+            || (ip >> 24) == 127 || (ip >> 28) == 14
+            || (has_broadcast && (ip == network || ip == (network | ~mask))))
+            return;
+        if (std::find(result.begin(), result.end(), candidate) == result.end())
+            result.push_back(candidate);
+    };
+
+#ifdef _WIN32
+    MIB_IPNET_TABLE2 *table = nullptr;
+    if (GetIpNetTable2(AF_INET, &table) == NO_ERROR) {
+        std::unique_ptr<MIB_IPNET_TABLE2, decltype(&FreeMibTable)> entries(table, FreeMibTable);
+        for (ULONG i = 0; i < entries->NumEntries; ++i) {
+            const auto &entry = entries->Table[i];
+            if (entry.InterfaceIndex != adapter.index || entry.IsRouter || !entry.PhysicalAddressLength
+                || entry.State <= NlnsIncomplete || entry.State == NlnsPermanent)
+                continue;
+            char address[INET_ADDRSTRLEN];
+            if (inet_ntop(AF_INET, &entry.Address.Ipv4.sin_addr, address, sizeof(address)))
+                add(address);
+        }
+    }
+#elif defined(__APPLE__)
+    std::array<const gchar *, 5> args{"/usr/sbin/arp", "-an", "-i", adapter.name.c_str(), nullptr};
+    gchar *stdout_text = nullptr;
+    gint exit_status = 0;
+    if (g_spawn_sync(nullptr, const_cast<gchar **>(args.data()), nullptr, G_SPAWN_STDERR_TO_DEV_NULL,
+            nullptr, nullptr, &stdout_text, nullptr, &exit_status, nullptr)
+        && g_spawn_check_wait_status(exit_status, nullptr) && stdout_text) {
+        std::istringstream output(stdout_text);
+        std::string line;
+        while (std::getline(output, line)) {
+            std::istringstream fields(line);
+            std::string host, address, at, hardware, on, interface;
+            if (fields >> host >> address >> at >> hardware >> on >> interface
+                && address.starts_with('(') && address.ends_with(')')
+                && at == "at" && hardware.find(':') != std::string::npos
+                && on == "on" && interface == adapter.name)
+                add(address.substr(1, address.size() - 2));
+        }
+    }
+    g_free(stdout_text);
+#else
+    std::ifstream cache("/proc/net/arp");
+    std::string line;
+    std::getline(cache, line); // Header
+    while (std::getline(cache, line)) {
+        std::istringstream fields(line);
+        std::string address, hardware, mac, mask, interface;
+        unsigned flags;
+        if (fields >> address >> hardware >> std::hex >> flags >> mac >> mask >> interface
+            && interface == adapter.name && (flags & 0x02) && !(flags & 0x08))
+            add(address);
+    }
+#endif
     return result;
 }
 

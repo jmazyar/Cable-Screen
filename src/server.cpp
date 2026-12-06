@@ -122,7 +122,6 @@ void Server::listen(const std::string &bind, const std::string &viewer, guint16 
     g_slist_free_full(uris, reinterpret_cast<GDestroyNotify>(g_uri_unref));
     host_ = bind + (port_ == 80 ? "" : ":" + std::to_string(port_));
     origin_ = "http://" + host_;
-    timer_ = g_timeout_add(8, tick, this);
 }
 
 bool Server::allowed(SoupServerMessage *message) const
@@ -198,6 +197,8 @@ void Server::handle(SoupServer *, SoupServerMessage *message, const char *path, 
     soup_server_message_pause(message);
     g_object_ref(message);
     self.requests_.push_back(request);
+    if (!self.timer_)
+        self.timer_ = g_timeout_add(8, tick, &self);
 }
 
 bool Server::send_frame(const Request &request, gint64 now)
@@ -237,5 +238,8 @@ gboolean Server::tick(gpointer data)
         g_object_unref(request.message);
         return true;
     });
-    return G_SOURCE_CONTINUE;
+    if (!self.requests_.empty())
+        return G_SOURCE_CONTINUE;
+    self.timer_ = 0;
+    return G_SOURCE_REMOVE;
 }
