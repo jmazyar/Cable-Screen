@@ -49,6 +49,43 @@ fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
     value.as_ref().encode_wide().chain([0]).collect()
 }
 
+pub fn network_interfaces() -> Vec<(u32, String, String)> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GetIfTable2, IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211, MIB_IF_ROW2, MIB_IF_TABLE2,
+    };
+    let decode = |buffer: &[u16]| {
+        let end = buffer
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(buffer.len());
+        String::from_utf16_lossy(&buffer[..end])
+    };
+    unsafe {
+        let mut table = null_mut();
+        if GetIfTable2(&mut table) != 0 || table.is_null() {
+            return vec![];
+        }
+        let first = table
+            .cast::<u8>()
+            .add(offset_of!(MIB_IF_TABLE2, Table))
+            .cast::<MIB_IF_ROW2>();
+        let rows = std::slice::from_raw_parts(first, (*table).NumEntries as usize);
+        let interfaces = rows
+            .iter()
+            .filter(|row| matches!(row.Type, IF_TYPE_ETHERNET_CSMACD | IF_TYPE_IEEE80211))
+            .map(|row| {
+                (
+                    row.InterfaceIndex,
+                    decode(&row.Alias),
+                    decode(&row.Description),
+                )
+            })
+            .collect();
+        FreeMibTable(table.cast());
+        interfaces
+    }
+}
+
 pub fn neighbors(index: u32) -> Vec<Ipv4Addr> {
     unsafe {
         let mut table = null_mut();

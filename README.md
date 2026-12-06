@@ -29,7 +29,7 @@ Wayland capture additionally needs PipeWire, `gstreamer1.0-pipewire`, `gstreamer
 3. Choose **Mirror primary display**, **Existing extended display**, or **Virtual Extend** on Windows. The Wayland system picker lets you choose a display when streaming starts.
 4. Click **Start**, then **Copy URL**. Open the URL in a browser, or enter it in CableScreen’s **Viewer** tab on the receiving device and click **Connect**.
 
-For a direct Thunderbolt or Ethernet connection, select the cable adapter and click **Refresh adapters and displays** with the viewer address blank. The app suggests an IPv4 address when its neighbor table has exactly one matching device on that adapter. Verify the suggestion before starting. If the cache is empty, ping the host adapter’s IPv4 address from the viewer and try again, or enter the viewer address manually.
+For a direct Thunderbolt or Ethernet connection, select the cable adapter and click **Refresh adapters and displays** with the viewer address blank. The app suggests an IPv4 address when the host has seen exactly one matching device on that adapter. When several devices are found, select one from **Discovered viewers** or type its address. Verify the address before starting. If the adapter shows **no IPv4 address**, configure IPv4 on the direct connection and refresh again. If the cache is empty, ping the host adapter’s IPv4 address from the viewer and try again, or enter the viewer address manually.
 
 ### Test over Wi‑Fi
 

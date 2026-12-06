@@ -120,6 +120,7 @@ enum Message {
     Tab(Tab),
     Adapter(Adapter),
     Address(String),
+    DiscoveredViewer(Ipv4Addr),
     Mode(DisplayMode),
     Monitor(Monitor),
     Resolution(Resolution),
@@ -175,6 +176,7 @@ struct App {
     resolution: Resolution,
     address: String,
     suggested: bool,
+    viewer_candidates: Vec<Ipv4Addr>,
     audio: bool,
     input: bool,
     session: Option<Arc<Session>>,
@@ -206,6 +208,7 @@ impl App {
             resolution: Resolution(2560, 1600),
             address: String::new(),
             suggested: false,
+            viewer_candidates: Vec::new(),
             audio: cfg!(windows),
             input: false,
             session: None,
@@ -247,8 +250,13 @@ impl App {
                         adapters
                             .iter()
                             .find(|candidate| {
-                                candidate.name == selected.name
+                                candidate.same_interface(&selected)
                                     && candidate.address == selected.address
+                            })
+                            .or_else(|| {
+                                adapters
+                                    .iter()
+                                    .find(|candidate| candidate.same_interface(&selected))
                             })
                             .cloned()
                     });
@@ -375,7 +383,20 @@ impl App {
                     self.address.clear();
                     self.suggested = false;
                 }
+                self.viewer_candidates.clear();
+                if adapter.address.is_unspecified() {
+                    self.status =
+                        "This adapter has no IPv4 address. Configure IPv4, then click Refresh."
+                            .into();
+                }
                 self.adapter = Some(adapter);
+            }
+            Message::DiscoveredViewer(ip) => {
+                if self.viewer_candidates.contains(&ip) {
+                    self.address = ip.to_string();
+                    self.suggested = true;
+                    self.status = "Viewer IP selected. Verify it before starting.".into();
+                }
             }
             Message::Address(address) => {
                 self.address = address;
@@ -394,17 +415,37 @@ impl App {
             Message::Refresh => return self.refresh(),
             Message::Refreshed(adapters, monitors, selected, candidates) => {
                 self.refreshing = false;
+                let same_interface = self
+                    .adapter
+                    .as_ref()
+                    .zip(selected.as_ref())
+                    .is_some_and(|(previous, selected)| previous.same_interface(selected));
                 self.adapter = selected.or_else(|| adapters.first().cloned());
                 self.adapters = adapters;
+                self.viewer_candidates = candidates;
                 if self.monitor.as_ref().is_some_and(|m| !monitors.contains(m)) {
                     self.monitor = None;
                 }
                 self.monitors = monitors;
-                if self.suggested {
+                if self.suggested
+                    && (!same_interface
+                        || !self
+                            .viewer_candidates
+                            .iter()
+                            .any(|ip| ip.to_string() == self.address))
+                {
                     self.address.clear();
                     self.suggested = false;
                 }
-                if !self.address.trim().is_empty() {
+                if self
+                    .adapter
+                    .as_ref()
+                    .is_some_and(|adapter| adapter.address.is_unspecified())
+                {
+                    self.status =
+                        "This adapter has no IPv4 address. Configure IPv4, then click Refresh."
+                            .into();
+                } else if !self.address.trim().is_empty() {
                     self.status = "Adapters refreshed. Viewer address kept.".into();
                 } else if self
                     .adapter
@@ -415,7 +456,7 @@ impl App {
                         "Loopback is selected. Leave the viewer address blank for a local test."
                             .into();
                 } else {
-                    self.status = match candidates.as_slice() {
+                    self.status = match self.viewer_candidates.as_slice() {
                         [ip] => {
                             self.address = ip.to_string();
                             self.suggested = true;
@@ -426,7 +467,7 @@ impl App {
                             "No viewer IP found on this adapter. Enter the viewer’s IPv4 address."
                                 .into()
                         }
-                        _ => "Multiple devices found. Enter the viewer’s IPv4 address.".into(),
+                        _ => "Multiple devices found. Choose a discovered viewer or enter an IPv4 address.".into(),
                     };
                 }
             }
@@ -434,6 +475,12 @@ impl App {
                 let Some(adapter) = &self.adapter else {
                     return Task::none();
                 };
+                if adapter.address.is_unspecified() {
+                    self.status =
+                        "This adapter has no IPv4 address. Configure IPv4, then click Refresh."
+                            .into();
+                    return Task::none();
+                }
                 let parsed = self.address.trim().parse::<Ipv4Addr>().ok();
                 let viewer = if self.address.trim().is_empty() && adapter.address.is_loopback() {
                     Ipv4Addr::LOCALHOST
@@ -721,14 +768,30 @@ impl App {
         ]
         .spacing(12)
         .align_y(Alignment::Center);
-        let address = row![
+        let mut address = row![
             name("Viewer IPv4 address"),
-            text_input("Address of the device receiving the stream", &self.address)
+            text_input("Enter IPv4 address", &self.address)
                 .on_input_maybe(editable.then_some(Message::Address))
                 .width(Length::Fill)
         ]
         .spacing(12)
         .align_y(Alignment::Center);
+        if editable && self.viewer_candidates.len() > 1 {
+            let selected = self
+                .address
+                .parse::<Ipv4Addr>()
+                .ok()
+                .filter(|ip| self.viewer_candidates.contains(ip));
+            address = address.push(
+                pick_list(
+                    self.viewer_candidates.as_slice(),
+                    selected,
+                    Message::DiscoveredViewer,
+                )
+                .placeholder("Discovered viewers")
+                .width(200),
+            );
+        }
         let mode = row![
             name("Display mode"),
             chooser(
@@ -800,8 +863,14 @@ impl App {
                 .spacing(8),
             );
         let controls = row![
-            button("Start")
-                .on_press_maybe((editable && self.adapter.is_some()).then_some(Message::Start)),
+            button("Start").on_press_maybe(
+                (editable
+                    && self
+                        .adapter
+                        .as_ref()
+                        .is_some_and(|a| !a.address.is_unspecified()))
+                .then_some(Message::Start)
+            ),
             button("Stop")
                 .style(button::secondary)
                 .on_press_maybe(self.session.is_some().then_some(Message::Stop)),
