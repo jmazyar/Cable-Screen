@@ -29,6 +29,7 @@ driver/**/*.cer
 driver/**/*.pfx
 driver/**/*.pvk
 /build/
+/target/
 /dist/
 
 # Local settings and desktop metadata

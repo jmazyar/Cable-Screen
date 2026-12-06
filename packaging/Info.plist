@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleExecutable</key>
-  <string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
+  <string>CableScreen</string>
   <key>CFBundleIdentifier</key>
-  <string>${MACOSX_BUNDLE_GUI_IDENTIFIER}</string>
+  <string>com.cablescreen.host</string>
   <key>CFBundleIconFile</key>
   <string>cablescreen.icns</string>
   <key>CFBundleName</key>
@@ -13,9 +13,9 @@
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleVersion</key>
-  <string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
+  <string>1.2.0</string>
   <key>CFBundleShortVersionString</key>
-  <string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
+  <string>1.2.0</string>
   <key>LSMinimumSystemVersion</key>
   <string>15.0</string>
   <key>NSHighResolutionCapable</key>

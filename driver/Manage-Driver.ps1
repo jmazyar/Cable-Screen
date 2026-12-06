@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)]
     [ValidateSet('Install', 'Remove')]
     [string]$Action,
-    [string]$InfPath
+    [string]$InfPath,
+    [switch]$NoPause
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,6 +14,7 @@ $pnpUtil = Join-Path $env:SystemRoot 'System32\pnputil.exe'
 function Invoke-PnpUtil {
     & $pnpUtil @args
     if ($LASTEXITCODE -eq 3010) {
+        $script:restartNeeded = $true
         Write-Warning 'Windows requests a restart to finish this operation.'
     } elseif ($LASTEXITCODE -ne 0) {
         throw "PnPUtil failed with exit code $LASTEXITCODE."
@@ -20,6 +22,7 @@ function Invoke-PnpUtil {
 }
 
 $result = 0
+$restartNeeded = $false
 try {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
@@ -34,12 +37,14 @@ try {
         }
         $catalog = Join-Path $inf.DirectoryName 'CableScreenVirtualDisplay.cat'
         if ((Get-AuthenticodeSignature -LiteralPath $catalog).Status -ne 'Valid') {
+            $result = 2
             throw 'The CableScreen driver catalog must carry a valid signature.'
         }
         Invoke-PnpUtil /add-driver $inf.FullName
         Write-Host 'Driver staged. Start Virtual Extend in CableScreen to create the monitor.'
     } else {
         if (Get-PnpDevice -PresentOnly -Class Display | Where-Object InstanceId -EQ $deviceId) {
+            $result = 3
             throw 'Stop the active Virtual Extend session before removing the driver.'
         }
         if (Get-PnpDevice -Class Display | Where-Object InstanceId -EQ $deviceId) {
@@ -57,10 +62,12 @@ try {
     }
 } catch {
     Write-Host $_.Exception.Message -ForegroundColor Red
-    $result = 1
+    if ($result -eq 0) { $result = 1 }
 }
 
-if ($Host.Name -eq 'ConsoleHost' -and [Environment]::UserInteractive) {
+if ($result -eq 0 -and $restartNeeded) { $result = 3010 }
+
+if (-not $NoPause -and $Host.Name -eq 'ConsoleHost' -and [Environment]::UserInteractive) {
     Read-Host 'Press Enter to close' | Out-Null
 }
 exit $result

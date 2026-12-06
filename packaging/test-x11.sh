@@ -12,7 +12,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-GDK_BACKEND=x11 "$1" --mirror --port 0 --width 320 --height 240 --fps 10 > "$tmp/host.log" 2>&1 &
+bind=${CABLESCREEN_TEST_BIND:-127.0.0.1}
+GDK_BACKEND=x11 "$1" --mirror --bind "$bind" --viewer-ip "$bind" --port 0 --width 320 --height 240 --fps 10 > "$tmp/host.log" 2>&1 &
 pid=$!
 url=
 for ((attempt = 0; attempt < 50; ++attempt)); do
@@ -27,8 +28,8 @@ if [[ -z "$url" ]]; then
     exit 1
 fi
 
-curl -fsS --noproxy '*' --max-time 5 "${url}" -o "$tmp/viewer.html"
+curl -fsS --noproxy '*' --interface "$bind" --max-time 5 "${url}" -o "$tmp/viewer.html"
 grep -q '<title>CableScreen</title>' "$tmp/viewer.html"
-curl -fsS --noproxy '*' --max-time 5 -D "$tmp/headers" "${url}frame?after=0" -o "$tmp/frame.jpg"
+curl -fsS --noproxy '*' --interface "$bind" --max-time 5 -D "$tmp/headers" "${url}frame?after=0" -o "$tmp/frame.jpg"
 grep -qi '^content-type: image/jpeg' "$tmp/headers"
 test "$(od -An -N 3 -t x1 "$tmp/frame.jpg" | tr -d ' \n')" = ffd8ff

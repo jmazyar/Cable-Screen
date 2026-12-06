@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-app=$1
-binary="$app/Contents/MacOS/CableScreen"
-frameworks="$app/Contents/Frameworks"
+binaries=$1
+app=$2
+macos="$app/Contents/MacOS"
 resources="$app/Contents/Resources"
+mkdir -p "$macos" "$resources"
 
-mkdir -p "$frameworks" "$resources/share/glib-2.0/schemas"
-dylibbundler -b -od -x "$binary" -d "$frameworks" -p '@executable_path/../Frameworks/'
-schemas="$resources/share/glib-2.0/schemas"
-cp "$(brew --prefix gtk4)/share/glib-2.0/schemas/"*.xml "$schemas/"
-glib-compile-schemas "$schemas"
-
-while IFS= read -r -d '' library; do
-    codesign --force --sign - "$library"
-done < <(find "$frameworks" -type f -name '*.dylib' -print0)
+cp "$binaries/CableScreen" "$binaries/CableScreenHost" "$macos/"
+cp assets/cablescreen.icns "$resources/"
+cp packaging/Info.plist "$app/Contents/Info.plist"
+version=$("$macos/CableScreenHost" --version)
+version=${version##* }
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $version" "$app/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$app/Contents/Info.plist"
+codesign --force --sign - "$macos/CableScreenHost"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"

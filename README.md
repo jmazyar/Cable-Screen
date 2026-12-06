@@ -1,74 +1,81 @@
 # CableScreen
 
-CableScreen streams a desktop to a browser over a local network. The host is a native C++ desktop application with a GTK 4 interface. The browser viewer is served by the host and opens without installing a viewer app.
+CableScreen shares a desktop over a local network. Run the Rust and Iced desktop app as a **Host** or a **Viewer**, or open the host URL in a browser.
 
-![CableScreen desktop app streaming to a browser on loopback](docs/cablescreen-desktop.jpg)
+![CableScreen running in Host mode with the Viewer tab available](docs/cablescreen-desktop.jpg)
 
 ## Download and run
 
-Download the x64 or ARM64 archive for your host from [GitHub Releases](https://github.com/jmazyar/cable-screen/releases). For builds between releases, open a successful **Build CableScreen** run under **Actions** and download its artifact.
+Download the x64 or ARM64 archive for your system from [GitHub Releases](https://github.com/jmazyar/cable-screen/releases). Unpack the whole archive before running the app. Development builds are available as artifacts from the [Build CableScreen workflow](https://github.com/jmazyar/cable-screen/actions/workflows/desktop-build.yml).
 
-| Host | How to run |
+| System | Open after unpacking |
 | --- | --- |
-| Windows 10/11 x64 or Windows 11 ARM64 | Extract the ZIP and open **CableScreen.exe**. Move the entire folder together with its DLLs. Use **CableScreenHost.exe** for terminal commands and scripts. |
-| macOS 15 or newer | Extract the ZIP and open **CableScreen.app**. The build is ad hoc signed. Grant Screen & System Audio Recording access when macOS prompts. |
-| Linux | Extract the tarball and run **CableScreen**. The build targets Ubuntu 24.04 or compatible systems. It uses the system GTK, X11, PipeWire, and portal libraries. |
+| Windows 10/11 x64 or Windows 11 ARM64 | **CableScreen.exe**. Use **CableScreenHost.exe** for terminal commands and scripts. |
+| macOS 15 or newer | **CableScreen.app**. The build is ad hoc signed. Grant Screen & System Audio Recording access when prompted. |
+| Linux | **CableScreen**. The archive targets Ubuntu 24.04 or compatible systems and uses the system display and GStreamer libraries. |
 
-On Ubuntu 24.04, install the runtime libraries if they are missing.
+On Ubuntu 24.04, install missing runtime libraries with:
 
 ```sh
-sudo apt install libgtk-4-1 libsoup-3.0-0 libjpeg-turbo8 libx11-6 libxrandr2 libportal1 \
-  libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 gstreamer1.0-plugins-base
+sudo apt install libxkbcommon0 libxkbcommon-x11-0 libgstreamer1.0-0 libgstreamer-plugins-base1.0-0
 ```
 
-On Wayland, also install `gstreamer1.0-pipewire` and use a running PipeWire service and your compositor's XDG Desktop Portal ScreenCast backend. The system picker selects the display.
+Wayland capture additionally needs PipeWire, `gstreamer1.0-pipewire`, `gstreamer1.0-plugins-base`, and an XDG Desktop Portal ScreenCast backend for your compositor.
 
-## Start a stream
+## Share a display
 
-1. Connect the host and viewer to the same trusted network. Direct Ethernet or a supported Thunderbolt networking link also works.
-2. Select the host network adapter and enter the viewer device's IPv4 address. For a test on the host itself, select **Loopback** and leave the viewer address blank.
-3. Choose **Mirror** or **Existing display** and click **Start**. On Wayland, choose a display in the system picker.
-4. Copy the viewer URL into a browser on the viewer device. Select **Fullscreen** to fill the display.
+1. Connect the host and viewer to the same trusted Wi‑Fi network, Ethernet network, or direct Thunderbolt networking link. Check that the network allows devices to reach each other.
+2. On the host, select **Host**, choose the adapter for that connection, and enter the viewer device’s IPv4 address. For a test on the host itself, choose **Loopback** and leave the viewer address blank.
+3. Choose **Mirror primary display**, **Existing extended display**, or **Virtual Extend** on Windows. The Wayland system picker lets you choose a display when streaming starts.
+4. Click **Start**, then **Copy URL**. Open the URL in a browser, or enter it in CableScreen’s **Viewer** tab on the receiving device and click **Connect**.
 
-For a direct Thunderbolt or Ethernet connection, select the cable adapter and click **Refresh** with the viewer address field blank. CableScreen suggests an IPv4 address when the host has seen exactly one matching neighbor on that adapter. Verify the suggestion on the viewer device before starting. If the cache is empty, ping the host adapter’s IPv4 address from the viewer and try **Refresh** again, or enter the viewer address manually.
+For a direct Thunderbolt or Ethernet connection, select the cable adapter and click **Refresh adapters and displays** with the viewer address blank. The app suggests an IPv4 address when its neighbor table has exactly one matching device on that adapter. Verify the suggestion before starting. If the cache is empty, ping the host adapter’s IPv4 address from the viewer and try again, or enter the viewer address manually.
 
-The stream preserves the display's aspect ratio and defaults to a maximum size of 2560×1600. If the viewer cannot connect, check that the host firewall allows TCP port 8765 on the chosen adapter from the viewer address. The stream and remote input use unencrypted HTTP, so use a trusted network.
+### Test over Wi‑Fi
 
-On Windows, **Windows audio** streams the default playback device. Click **Enable audio** in the browser. Enable **Allow remote keyboard and mouse** on the host and click **Control Windows** in the browser to send input. Audio and remote input are currently Windows features.
+On the host, choose the Wi‑Fi adapter and allow inbound TCP port 8765 from the viewer’s IP in the host firewall. On a second device on the same Wi‑Fi network, open the URL in a browser, then try it in the desktop Viewer. Move something on the shared display and confirm that the picture updates. If both clients time out, check the selected adapter, viewer IP, firewall, and router client isolation.
+
+The desktop Viewer supports video and fullscreen. On Windows hosts, the browser viewer also supports playback audio and optional mouse and keyboard control. Streaming uses HTTP, so only share over a trusted network.
+
+### Window and tray
+
+The Host window can grow wider. Its height is capped at the controls, with scrolling available when you make it shorter. The Viewer window can resize freely and enter fullscreen.
+
+Choose **Minimize to tray** to hide the window while streaming continues. Use **Show CableScreen** or **Quit** from the tray menu. Closing the window also hides it when the tray is available. Linux desktops without a StatusNotifier tray use ordinary window minimization.
 
 ## Windows virtual display driver
 
-For an extended desktop, use an existing secondary display or install the optional signed CableScreen driver. The driver requires Windows 11 and is built separately from the desktop app. The [driver project](driver/CableScreenVirtualDisplay.vcxproj) is based on Microsoft's IddCx sample. The [Microsoft Public License](driver/LICENSE) applies to the driver source derived from that sample.
+Use **Existing extended display** for a physical secondary monitor. **Virtual Extend** creates a temporary software monitor on Windows 11 and requires a signed CableScreen driver package for the host’s architecture.
 
-Build the driver from Visual Studio Developer PowerShell with Desktop development with C++ and a matching Windows SDK and WDK.
+Click **Install driver**. If the signed INF, CAT, and DLL are already in `driver/x64` or `driver/arm64` next to the executable, CableScreen uses those files. Otherwise it asks you to choose `CableScreenVirtualDisplay.inf` from the signed package. Approve Windows’ administrator prompt. Then choose **Virtual Extend** and start the stream. Windows prompts to elevate the helper that owns the virtual monitor. Stopping the stream removes the temporary monitor and leaves the driver installed.
+
+To uninstall, stop the stream, click **Remove driver**, then **Confirm removal**, and approve Windows’ prompt. CableScreen removes its own driver package.
+
+The [driver project](driver/CableScreenVirtualDisplay.vcxproj) is built separately using Visual Studio, the Windows SDK, and the WDK. The [Microsoft Public License](driver/LICENSE) applies to driver source derived from Microsoft’s IddCx sample.
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\driver\Build-Driver.ps1 -Platform x64
+powershell.exe -NoProfile -File .\driver\Build-Driver.ps1 -Platform x64
 ```
 
-Use `-Platform ARM64` for ARM64. Submit the output for [Windows driver signing](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/driver-signing). In CableScreen, click **Install virtual display driver** and choose the signed package's `CableScreenVirtualDisplay.inf`. Use **Extend with CableScreen driver** for a virtual display. Stopping the stream closes the software device and leaves the driver staged. Use **Remove driver** to uninstall it.
+Use `-Platform ARM64` for ARM64 and submit the package for [Windows driver signing](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/driver-signing). The Actions build packages signed files when supplied in `driver/signed/x64` or `driver/signed/arm64`.
 
 ## Build from source
 
-Use CMake, a C++20 compiler, GTK 4, libsoup 3, libjpeg, pkg-config, and `glib-compile-resources`. On Windows, use an MSYS2 CLANG64 or CLANGARM64 shell and install JSON-GLib. On macOS, install GTK 4, libsoup, and jpeg-turbo through Homebrew. On Ubuntu, install the development dependencies below.
+Use a current stable Rust toolchain. On Linux, install the build dependencies:
 
 ```sh
-sudo apt install build-essential cmake pkg-config libgtk-4-dev libsoup-3.0-dev libjpeg-dev \
-  libx11-dev libxrandr-dev libportal-dev libgstreamer-plugins-base1.0-dev
+sudo apt install build-essential pkg-config libxkbcommon-dev libgstreamer-plugins-base1.0-dev
 ```
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
-ctest --test-dir build --output-on-failure
-cmake --install build --prefix dist/CableScreen
+cargo build --locked --release
+cargo test --locked
+cargo run --locked --bin CableScreen
 ```
-
-The [GitHub Actions workflow](.github/workflows/desktop-build.yml) packages artifacts on pushes, pull requests, and manual runs. The browser viewer is embedded in the executable.
 
 ## Publish a release
 
-Commit the changes you want to ship on `main`. Set the version in [CMakeLists.txt](CMakeLists.txt) to match the release tag so the app reports the same version. Replace `v1.2.3` below with an unused version tag.
+Commit the changes to ship on `main` and set the version in [Cargo.toml](Cargo.toml). Replace `v1.2.3` below with an unused version tag.
 
 ```sh
 git switch main
@@ -77,19 +84,17 @@ git tag -a v1.2.3 -m "CableScreen 1.2.3"
 git push origin v1.2.3
 ```
 
-Track the **Build CableScreen** run under [Actions](https://github.com/jmazyar/cable-screen/actions). After all six builds pass, GitHub publishes the Windows, macOS, and Linux archives for x64 and ARM64 under **Assets** on the [Releases page](https://github.com/jmazyar/cable-screen/releases). GitHub also lists its source archives there.
-
-To rebuild an existing release, open **Actions → Build CableScreen → Run workflow**, select `main`, and enter the existing tag in **release_tag**. The workflow builds that tag and attaches any missing archives.
+Track the build under [Actions](https://github.com/jmazyar/cable-screen/actions). When all six builds pass, the workflow attaches the Windows, macOS, and Linux archives for x64 and ARM64 to the [release](https://github.com/jmazyar/cable-screen/releases). To fill in missing assets for an existing Rust release, run **Build CableScreen** from `main` with that tag in **release_tag**.
 
 ## Command line
 
-Passing options starts the host without its GTK window. On Windows, run `CableScreenHost.exe` from the extracted folder. On macOS, use `CableScreen.app/Contents/MacOS/CableScreen` as the executable.
+Run `CableScreenHost.exe` on Windows, `CableScreenHost` on Linux, or `CableScreen.app/Contents/MacOS/CableScreenHost` on macOS.
 
 ```sh
-./CableScreen --help
-./CableScreen --list-monitors
-./CableScreen --mirror --bind 192.0.2.10 --viewer-ip 192.0.2.20
-./CableScreen --extended --monitor 2
+./CableScreenHost --help
+./CableScreenHost --list-monitors
+./CableScreenHost --mirror --bind 192.0.2.10 --viewer-ip 192.0.2.20
+./CableScreenHost --extended --monitor 2
 ```
 
-The example addresses are placeholders. On Wayland, use the system picker instead of `--monitor` or `--extended`.
+Use the address and display number for your own host. On Wayland use the system picker instead of `--monitor` or `--extended`.
