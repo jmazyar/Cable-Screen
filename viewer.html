@@ -208,30 +208,64 @@ async function connect(){
  reset();
  const controller=new AbortController();session=controller;
  $('connect').disabled=true;$('stop').disabled=false;
- let sequence=0, count=0, start=performance.now();
+ let sequence=0, count=0, start=performance.now(), retries=0, badFrames=0;
  $('status').textContent='Connecting…';
- const requestFrame=after=>fetch('/frame?after='+after,{cache:'no-store',signal:controller.signal})
-  .then(async response=>{
-   if(response.status===204)return null;
-   if(!response.ok)throw new Error(await response.text());
-   return {blob:await response.blob(),sequence:Number(response.headers.get('X-Frame-Sequence'))};
-  })
-  .then(frame=>({frame}),error=>({error}));
+ const requestFrame=async after=>{
+  const request=new AbortController();
+  const cancel=()=>request.abort();
+  controller.signal.addEventListener('abort',cancel,{once:true});
+  const timeout=setTimeout(cancel,8000);
+  try{
+   const response=await fetch('/frame?after='+after,{cache:'no-store',signal:request.signal});
+   if(response.status===204)return {frame:null};
+   if(!response.ok){
+    const error=new Error(await response.text());
+    error.retryable=response.status===429||response.status===503;
+    throw error;
+   }
+   const next=Number(response.headers.get('X-Frame-Sequence'));
+   if(!Number.isSafeInteger(next)||next<=after)throw new Error('Invalid video frame sequence');
+   return {frame:{blob:await response.blob(),sequence:next}};
+  }catch(error){
+   if(request.signal.aborted&&!controller.signal.aborted){
+    const timeoutError=new Error('Video request timed out');
+    timeoutError.retryable=true;
+    return {error:timeoutError};
+   }
+   return {error};
+  }finally{
+   clearTimeout(timeout);
+   controller.signal.removeEventListener('abort',cancel);
+  }
+ };
  try{
   let pending=requestFrame(sequence);
   while(!controller.signal.aborted){
    const {frame,error}=await pending;
-   if(error)throw error;
    if(controller.signal.aborted)break;
+   if(error){
+    if((!error.retryable&&!(error instanceof TypeError))||retries>=3)throw error;
+    $('status').textContent='Reconnecting…';
+    await new Promise(resolve=>setTimeout(resolve,200*++retries));
+    if(controller.signal.aborted)break;
+    pending=requestFrame(sequence);
+    continue;
+   }
    if(frame)sequence=frame.sequence;
    pending=requestFrame(sequence);
    if(!frame)continue;
    const url=URL.createObjectURL(frame.blob);
    const preview=new Image();preview.src=url;
-   try{await preview.decode()}catch(e){URL.revokeObjectURL(url);throw e}
+   try{await preview.decode()}catch(e){
+    URL.revokeObjectURL(url);
+    if(++badFrames>=3)throw e;
+    continue;
+   }
    if(controller.signal.aborted){URL.revokeObjectURL(url);break}
    const previous=currentURL;currentURL=url;$('frame').src=url;
    if(previous)URL.revokeObjectURL(previous);
+   if(retries)$('status').textContent='Live';
+   retries=0;badFrames=0;
    $('frame').style.display='block';$('hint').style.display='none';
    count++;const elapsed=performance.now()-start;
    if(elapsed>=1000){$('status').textContent='Live · '+Math.round(count*1000/elapsed)+' FPS';start=performance.now();count=0}

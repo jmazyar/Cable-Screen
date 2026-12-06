@@ -126,14 +126,15 @@ public:
         client_->set_connection_timeout(4);
         client_->set_read_timeout(6);
         client_->set_keep_alive(true);
-        worker_ = std::jthread([this](std::stop_token stop) { receive(stop); });
+        stopping_ = false;
+        worker_ = std::thread([this] { receive(); });
         return true;
     }
 
     void stop()
     {
         if (worker_.joinable()) {
-            worker_.request_stop();
+            stopping_ = true;
             client_->stop();
             worker_.join();
         }
@@ -153,19 +154,19 @@ public:
     }
 
 private:
-    void receive(std::stop_token stop)
+    void receive()
     {
         std::string sequence = "0";
-        while (!stop.stop_requested()) {
+        while (!stopping_) {
             std::string pcm;
             auto response = client_->Get("/audio?after=" + sequence,
                 [&](const char *bytes, size_t count) {
-                    if (count > 192000 - pcm.size() || stop.stop_requested())
+                    if (count > 192000 - pcm.size() || stopping_)
                         return false;
                     pcm.append(bytes, count);
                     return true;
                 });
-            if (stop.stop_requested())
+            if (stopping_)
                 return;
             if (response && response->status == 204)
                 continue;
@@ -196,7 +197,8 @@ private:
     std::mutex mutex_;
     std::deque<int16_t> queue_;
     std::unique_ptr<httplib::Client> client_;
-    std::jthread worker_;
+    std::atomic<bool> stopping_{false};
+    std::thread worker_;
 };
 
 class Viewer {
@@ -210,21 +212,23 @@ public:
         client_->set_connection_timeout(4);
         client_->set_read_timeout(6);
         client_->set_keep_alive(true);
-        worker_ = std::jthread([this](std::stop_token stop) { receive(stop); });
+        stopping_ = false;
+        worker_ = std::thread([this] { receive(); });
         input_client_ = std::make_unique<httplib::Client>(endpoint.host, endpoint.port);
         input_client_->set_connection_timeout(4);
         input_client_->set_read_timeout(4);
         input_client_->set_keep_alive(true);
         const auto origin = "http://" + endpoint.host
             + (endpoint.port == 80 ? "" : ":" + std::to_string(endpoint.port));
-        input_worker_ = std::jthread([this, origin](std::stop_token stop) { send_input(stop, origin); });
+        input_stopping_ = false;
+        input_worker_ = std::thread([this, origin] { send_input(origin); });
     }
 
     void disconnect()
     {
         stop_input();
         if (worker_.joinable()) {
-            worker_.request_stop();
+            stopping_ = true;
             client_->stop();
             worker_.join();
         }
@@ -246,7 +250,11 @@ public:
     void stop_input()
     {
         if (input_worker_.joinable()) {
-            input_worker_.request_stop();
+            {
+                std::scoped_lock lock(input_mutex_);
+                input_stopping_ = true;
+            }
+            input_ready_.notify_one();
             input_client_->stop();
             input_worker_.join();
         }
@@ -268,14 +276,15 @@ public:
     }
 
 private:
-    void send_input(std::stop_token stop, const std::string &origin)
+    void send_input(const std::string &origin)
     {
         std::string token;
-        while (!stop.stop_requested()) {
+        while (!input_stopping_) {
             std::string event;
             {
                 std::unique_lock lock(input_mutex_);
-                if (!input_ready_.wait(lock, stop, [&] { return !input_queue_.empty(); }))
+                input_ready_.wait(lock, [&] { return input_stopping_ || !input_queue_.empty(); });
+                if (input_stopping_)
                     return;
                 event = std::move(input_queue_.front());
                 input_queue_.pop_front();
@@ -286,7 +295,7 @@ private:
                     && response->body.find_first_not_of("0123456789abcdef") == std::string::npos)
                     token = response->body;
             }
-            if (!token.empty() && !stop.stop_requested()) {
+            if (!token.empty() && !input_stopping_) {
                 const auto response = input_client_->Post("/input",
                     {{"Origin", origin}, {"X-CableScreen-Input", token}}, event, "application/json");
                 if (response && response->status == 204)
@@ -298,21 +307,27 @@ private:
         }
     }
 
-    void receive(std::stop_token stop)
+    void receive()
     {
         std::string sequence = "0";
-        while (!stop.stop_requested()) {
+        unsigned retries = 0;
+        while (!stopping_) {
             std::string jpeg;
             auto response = client_->Get("/frame?after=" + sequence,
                 [&](const char *bytes, size_t count) {
                     constexpr size_t limit = 16 * 1024 * 1024;
-                    if (count > limit - jpeg.size() || stop.stop_requested())
+                    if (count > limit - jpeg.size() || stopping_)
                         return false;
                     jpeg.append(bytes, count);
                     return true;
                 });
-            if (stop.stop_requested())
+            if (stopping_)
                 return;
+            if ((!response || response->status == 429 || response->status == 503)
+                && retries++ < 3) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(200 * retries));
+                continue;
+            }
             if (response && response->status == 204)
                 continue;
             std::string next = response ? response->get_header_value("X-Frame-Sequence") : "";
@@ -326,6 +341,7 @@ private:
                 return;
             }
             sequence = std::move(next);
+            retries = 0;
             frame_ = std::move(jpeg);
         }
     }
@@ -334,13 +350,15 @@ private:
     std::string frame_;
     std::string failure_;
     std::unique_ptr<httplib::Client> client_;
-    std::jthread worker_;
+    std::atomic<bool> stopping_{false};
+    std::thread worker_;
     std::mutex input_mutex_;
-    std::condition_variable_any input_ready_;
+    std::condition_variable input_ready_;
     std::deque<std::string> input_queue_;
     std::atomic<bool> input_failed_{false};
     std::unique_ptr<httplib::Client> input_client_;
-    std::jthread input_worker_;
+    std::atomic<bool> input_stopping_{false};
+    std::thread input_worker_;
 };
 
 std::string json_string(std::string_view value)

@@ -504,6 +504,15 @@ private:
         const auto display = *monitor_;
         CaptureDc dc;
         dc.initialize(display);
+        auto image = std::unique_ptr<GdkPixbuf, decltype(&g_object_unref)>(
+            gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8, display.width, display.height),
+            g_object_unref);
+        if (!image)
+            throw std::runtime_error("Cannot allocate the screen capture buffer.");
+        auto *data = gdk_pixbuf_get_pixels(image.get());
+        const auto stride = gdk_pixbuf_get_rowstride(image.get());
+        const auto interval = microseconds(1000000 / options.fps);
+        unsigned capture_failures = 0;
         auto next_check = steady_clock::now() + seconds(1);
         while (running_) {
             auto now = steady_clock::now();
@@ -519,12 +528,14 @@ private:
                 next_check = now + seconds(1);
             }
             if (!BitBlt(dc.memory, 0, 0, display.width, display.height, dc.screen,
-                        display.x, display.y, SRCCOPY | CAPTUREBLT))
-                throw std::runtime_error("Windows screen capture failed.");
+                        display.x, display.y, SRCCOPY | CAPTUREBLT)) {
+                if (++capture_failures >= 10)
+                    throw std::runtime_error("Windows screen capture failed repeatedly.");
+                std::this_thread::sleep_until(now + interval);
+                continue;
+            }
+            capture_failures = 0;
             GdiFlush();
-            auto *image = gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8, display.width, display.height);
-            auto *data = gdk_pixbuf_get_pixels(image);
-            auto stride = gdk_pixbuf_get_rowstride(image);
             auto *source = static_cast<const guchar *>(dc.pixels);
             for (int y = 0; y < display.height; ++y) {
                 auto *out = data + y * stride;
@@ -535,9 +546,8 @@ private:
                     out[2] = in[0];
                 }
             }
-            frame(image);
-            g_object_unref(image);
-            std::this_thread::sleep_until(now + microseconds(1000000 / options.fps));
+            frame(image.get());
+            std::this_thread::sleep_until(now + interval);
         }
     }
 

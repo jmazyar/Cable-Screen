@@ -16,6 +16,8 @@ Download the x64 or ARM64 Windows archive from [GitHub Releases](https://github.
 4. Choose **Mirror**, **Existing display**, or **Extend with CableScreen driver**, then click **Start**.
 5. Open the viewer URL in a browser or enter it in CableScreen Viewer.
 
+Use **Low bandwidth** on a slower connection or **Sharp text** for documents and drawings on a fast connection. **Sharp text** preserves more color detail and uses more bandwidth. You can also lower **Maximum resolution** if playback stutters.
+
 If discovery shows no candidates, enter the viewer’s IPv4 address directly. The viewer must be able to reach TCP port 8765 on the selected Windows adapter. Use a trusted network because the stream uses HTTP.
 
 ## Viewer

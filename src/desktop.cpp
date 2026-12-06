@@ -65,7 +65,8 @@ GBytes *encode_frame(GdkPixbuf *source, const Options &options)
     auto *image = source;
     if (scale < 1)
         image = gdk_pixbuf_scale_simple(source, std::max(1, int(width * scale)),
-            std::max(1, int(height * scale)), GDK_INTERP_BILINEAR);
+            std::max(1, int(height * scale)),
+            options.quality >= 95 ? GDK_INTERP_HYPER : GDK_INTERP_BILINEAR);
     if (!image)
         return nullptr;
     std::unique_ptr<GdkPixbuf, decltype(&g_object_unref)> scaled(image != source ? image : nullptr, g_object_unref);
@@ -83,6 +84,13 @@ GBytes *encode_frame(GdkPixbuf *source, const Options &options)
     jpeg.input_components = 3;
     jpeg.in_color_space = JCS_RGB;
     jpeg_set_defaults(&jpeg);
+    if (options.quality >= 95) {
+        // Full chroma resolution preserves the edges of colored text and icons.
+        for (int component = 0; component < jpeg.num_components; ++component) {
+            jpeg.comp_info[component].h_samp_factor = 1;
+            jpeg.comp_info[component].v_samp_factor = 1;
+        }
+    }
     jpeg_set_quality(&jpeg, options.quality, TRUE);
     jpeg_start_compress(&jpeg, TRUE);
     auto *pixels = gdk_pixbuf_get_pixels(image);

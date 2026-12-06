@@ -7,9 +7,9 @@
 #include <stdexcept>
 #include <utility>
 
+#include <windows.h>
 #include <commdlg.h>
 #include <shellapi.h>
-#include <windows.h>
 
 namespace {
 class Session {
@@ -175,6 +175,10 @@ void start(WindowState &state)
     switch (state.ui->get_resolution_index()) {
     case 1: options.width = 1920; options.height = 1200; break;
     case 2: options.width = 1280; options.height = 800; break;
+    }
+    switch (state.ui->get_video_profile()) {
+    case 0: options.fps = 20; options.quality = 78; break;
+    case 2: options.quality = 95; break;
     }
     options.audio = state.ui->get_audio_enabled();
     options.input = state.ui->get_input_enabled();

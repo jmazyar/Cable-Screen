@@ -18,6 +18,7 @@ export component MainWindow inherits Window {
     in-out property <int> mode-index: 0;
     in-out property <int> monitor-index: 0;
     in-out property <int> resolution-index: 0;
+    in-out property <int> video-profile: 1;
     in-out property <[string]> adapter-items: [];
     in-out property <[string]> mode-items: [];
     in-out property <[string]> monitor-items: [];
@@ -135,6 +136,16 @@ export component MainWindow inherits Window {
                             ComboBox {
                                 model: ["2560 × 1600", "1920 × 1200", "1280 × 800"];
                                 current-index <=> root.resolution-index;
+                                enabled: !root.running;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            Text { text: "Video quality"; width: 180px; }
+                            ComboBox {
+                                model: ["Low bandwidth · 20 FPS", "Balanced · 30 FPS", "Sharp text · 30 FPS"];
+                                current-index <=> root.video-profile;
                                 enabled: !root.running;
                                 horizontal-stretch: 1;
                             }
