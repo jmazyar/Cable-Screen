@@ -129,7 +129,7 @@ jobs:
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'workflow_dispatch' && startsWith(inputs.release_tag, 'v'))
-    needs: [windows, macos, linux]
+    needs: [windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -150,11 +150,9 @@ jobs:
         run: |
           assets=()
           for arch in x64 arm64; do
-            for archive in "Windows-$arch.zip" "macOS-$arch.zip" "Linux-$arch.tar.gz"; do
-              file="release-assets/CableScreen-$archive"
-              test -s "$file"
-              assets+=("$file")
-            done
+            file="release-assets/CableScreen-Windows-$arch.zip"
+            test -s "$file"
+            assets+=("$file")
           done
           if existing=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name'); then
             missing=()

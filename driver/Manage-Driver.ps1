@@ -40,8 +40,11 @@ try {
             $result = 2
             throw 'The CableScreen driver catalog must carry a valid signature.'
         }
-        Invoke-PnpUtil /add-driver $inf.FullName
-        Write-Host 'Driver staged. Start Virtual Extend in CableScreen to create the monitor.'
+        # /add-driver without /install only stages the package in the driver store.
+        # The software device created by CableScreen needs the package installed
+        # before SwDeviceCreate can bind the IddCx driver to it.
+        Invoke-PnpUtil /add-driver $inf.FullName /install
+        Write-Host 'Driver installed. Select Virtual Extend and press Start.'
     } else {
         if (Get-PnpDevice -PresentOnly -Class Display | Where-Object InstanceId -EQ $deviceId) {
             $result = 3
