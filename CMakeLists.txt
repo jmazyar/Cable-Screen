@@ -115,7 +115,7 @@ endif()
 target_sources(host-objects PRIVATE src/windows.cpp)
 target_compile_definitions(host-objects PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
 target_link_libraries(host-objects PUBLIC ws2_32 iphlpapi user32 gdi32 ole32
-    uuid bcrypt shell32 comdlg32)
+    uuid bcrypt shell32 comdlg32 imm32)
 set_target_properties(CableScreen PROPERTIES WIN32_EXECUTABLE TRUE)
 
 install(TARGETS CableScreen RUNTIME DESTINATION . BUNDLE DESTINATION .)
