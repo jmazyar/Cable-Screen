@@ -50,6 +50,13 @@ Use CMake, Git, and a C++20 compiler. If Slint 1.19 is installed, point CMake at
 
 For the host, use an MSYS2 CLANG64 or CLANGARM64 shell and install the dependencies listed in the [Windows build workflow](.github/workflows/desktop-build.yml). For the viewer, configure from Linux or macOS. A Linux source build also needs the Fontconfig, xkbcommon, and Wayland development libraries.
 
+On Windows, build the static HTTP library before configuring CMake.
+
+```sh
+bash packaging/build-static-libsoup.sh "$PWD/build/static-deps/libsoup"
+export PKG_CONFIG_PATH="$(cygpath -am "$PWD/build/static-deps/libsoup/lib/pkgconfig")${PKG_CONFIG_PATH:+;$PKG_CONFIG_PATH}"
+```
+
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel

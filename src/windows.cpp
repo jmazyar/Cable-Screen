@@ -1,6 +1,5 @@
 #include <windows.h>
 #include <glib.h>
-#include <glib/gwin32.h>
 #include <gio/gio.h>
 #include <audioclient.h>
 #include <mmdeviceapi.h>
@@ -570,12 +569,6 @@ std::vector<MonitorInfo> displays()
 void initialize_desktop()
 {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    auto *root = g_win32_get_package_installation_directory_of_module(nullptr);
-    auto *schemas = g_build_filename(root, "share", "glib-2.0", "schemas", nullptr);
-    if (g_file_test(schemas, G_FILE_TEST_IS_DIR))
-        g_setenv("GSETTINGS_SCHEMA_DIR", schemas, FALSE);
-    g_free(schemas);
-    g_free(root);
 }
 
 std::unique_ptr<Desktop> make_desktop() { return std::make_unique<WindowsDesktop>(); }

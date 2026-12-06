@@ -44,16 +44,25 @@ jobs:
             ${{ matrix.prefix }}-llvm-tools
             ${{ matrix.prefix }}-cmake
             ${{ matrix.prefix }}-ninja
+            ${{ matrix.prefix }}-meson
             ${{ matrix.prefix }}-pkgconf
             ${{ matrix.prefix }}-gdk-pixbuf2
-            ${{ matrix.prefix }}-libsoup3
+            ${{ matrix.prefix }}-nghttp2
+            ${{ matrix.prefix }}-libpsl
+            ${{ matrix.prefix }}-sqlite
+            ${{ matrix.prefix }}-zlib
             ${{ matrix.prefix }}-libjpeg-turbo
+      - name: Build static libsoup
+        shell: msys2 {0}
+        run: bash packaging/build-static-libsoup.sh "$PWD/build/static-deps/libsoup"
       - name: Build, test and stage
         shell: msys2 {0}
         run: |
           set -e
           rustc --version
           cargo --version
+          export PKG_CONFIG_PATH="$(cygpath -am "$PWD/build/static-deps/libsoup/lib/pkgconfig")${PKG_CONFIG_PATH:+;$PKG_CONFIG_PATH}"
+          pkg-config --variable=prefix libsoup-3.0
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_RC_COMPILER=llvm-windres -DRust_CARGO_TARGET=${{ matrix.arch == 'arm64' && 'aarch64-pc-windows-gnullvm' || 'x86_64-pc-windows-gnullvm' }}
           cmake --build build
           ctest --test-dir build --output-on-failure
@@ -91,11 +100,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev libwayland-dev
+        run: sudo apt-get update && sudo apt-get install -y ninja-build libfontconfig1-dev libxkbcommon-dev libwayland-dev
+      - name: Ensure Ninja is available on macOS
+        if: runner.os == 'macOS'
+        run: command -v ninja || brew install ninja
       - name: Build and package viewer
         shell: bash
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel 3
           cmake --install build --prefix dist
           if [[ "$RUNNER_OS" == macOS ]]; then

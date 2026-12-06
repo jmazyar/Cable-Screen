@@ -43,6 +43,12 @@ if(NOT WIN32)
     target_compile_features(CableScreenViewer PRIVATE cxx_std_20)
     target_include_directories(CableScreenViewer PRIVATE "${miniaudio_SOURCE_DIR}")
     target_link_libraries(CableScreenViewer PRIVATE Slint::Slint httplib::httplib Threads::Threads ${CMAKE_DL_LIBS})
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # Slint 1.19's static C++ target does not propagate Fontconfig.
+        find_package(Fontconfig REQUIRED)
+        target_link_libraries(CableScreenViewer PRIVATE
+            -Wl,--push-state,--no-as-needed Fontconfig::Fontconfig -Wl,--pop-state)
+    endif()
     set_property(TARGET CableScreenViewer PROPERTY SLINT_EMBED_RESOURCES embed-files)
     slint_target_sources(CableScreenViewer src/viewer.slint)
     if(APPLE)
@@ -71,6 +77,7 @@ target_compile_definitions(host-dependencies INTERFACE GLIB_STATIC_COMPILATION
     GDK_PIXBUF_STATIC_COMPILATION)
 target_link_options(host-dependencies INTERFACE -static)
 target_link_libraries(host-dependencies INTERFACE ${HOST_LIBS_STATIC_LDFLAGS})
+target_link_libraries(host-dependencies INTERFACE ws2_32)
 find_program(GLIB_COMPILE_RESOURCES glib-compile-resources REQUIRED)
 
 set(resource "${CMAKE_CURRENT_BINARY_DIR}/viewer-resource.cpp")

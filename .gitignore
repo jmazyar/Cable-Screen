@@ -1,12 +1,3 @@
-# Python environments, bytecode, and test output
-.venv/
-venv/
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.coverage
-htmlcov/
-
 # Visual Studio and Windows driver build output
 .vs/
 *.vcxproj.user
@@ -30,7 +21,6 @@ driver/**/*.pfx
 driver/**/*.pvk
 /build/
 /dist/
-/target/
 /android/.gradle/
 /android/.cxx/
 /android/build/

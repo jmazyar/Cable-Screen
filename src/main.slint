@@ -10,9 +10,7 @@ export component MainWindow inherits Window {
     max-height: 900px;
     background: #f3f6fb;
 
-    in property <bool> is-windows: false;
     in property <bool> tray-available: false;
-    in property <bool> monitor-selectable: true;
     in-out property <bool> running: false;
     in-out property <bool> audio-enabled: false;
     in-out property <bool> input-enabled: false;
@@ -127,7 +125,7 @@ export component MainWindow inherits Window {
                             ComboBox {
                                 model: root.monitor-items;
                                 current-index <=> root.monitor-index;
-                                enabled: !root.running && root.monitor-selectable;
+                                enabled: !root.running;
                                 horizontal-stretch: 1;
                             }
                         }
@@ -145,7 +143,6 @@ export component MainWindow inherits Window {
                 }
 
                 HorizontalLayout {
-                    visible: root.is-windows;
                     spacing: 16px;
                     CheckBox {
                         text: "Windows audio";
@@ -160,7 +157,6 @@ export component MainWindow inherits Window {
                 }
 
                 HorizontalLayout {
-                    visible: root.is-windows;
                     spacing: 8px;
                     Button {
                         text: "Choose signed INF…";

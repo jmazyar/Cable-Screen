@@ -5,17 +5,11 @@
 #include <algorithm>
 #include <cstdio>
 #include <stdexcept>
-#include <thread>
 #include <utility>
 
-#ifndef _WIN32
-#include <glib-unix.h>
-#include <signal.h>
-#else
 #include <commdlg.h>
 #include <shellapi.h>
 #include <windows.h>
-#endif
 
 namespace {
 class Session {
@@ -134,7 +128,7 @@ void refresh(WindowState &state, bool suggest = false)
     state.refreshing_adapters = false;
 
     state.monitors = displays();
-    std::vector<std::string> monitor_items{use_portal() ? "Choose in system picker" : "Automatic"};
+    std::vector<std::string> monitor_items{"Automatic"};
     for (const auto &display : state.monitors) {
         monitor_items.push_back(std::to_string(display.index) + " · " + display.name + " · "
             + std::to_string(display.width) + " × " + std::to_string(display.height)
@@ -193,9 +187,7 @@ void start(WindowState &state)
     }
     state.ui->set_viewer_url(slint::SharedString(state.session->server.url() + "/"));
     state.ui->set_running(true);
-    status(state, use_portal()
-        ? "Choose a display in the system screen-sharing picker."
-        : "Waiting for screen capture...");
+    status(state, "Waiting for screen capture...");
     state.timer.start(slint::TimerMode::Repeated, std::chrono::milliseconds(250), [&state] {
         if (!state.session)
             return;
@@ -216,7 +208,6 @@ void start(WindowState &state)
     });
 }
 
-#ifdef _WIN32
 std::string choose_driver_inf()
 {
     wchar_t path[MAX_PATH]{};
@@ -332,7 +323,6 @@ private:
         return DefWindowProcW(window, message, wparam, lparam);
     }
 };
-#endif
 
 int command_line(int argc, char **argv)
 {
@@ -341,9 +331,7 @@ int command_line(int argc, char **argv)
     gint port = options.port;
     gboolean mirror = FALSE, extended = FALSE, virtual_display = FALSE, audio = FALSE, input = FALSE;
     gboolean list = FALSE, version = FALSE;
-#ifdef _WIN32
     gchar *driver = nullptr, *inf = nullptr;
-#endif
     GOptionEntry entries[] = {
         {"bind", 0, 0, G_OPTION_ARG_STRING, &bind, "Host IPv4 address", "IP"},
         {"viewer-ip", 0, 0, G_OPTION_ARG_STRING, &viewer, "Allowed viewer IPv4 address", "IP"},
@@ -355,13 +343,11 @@ int command_line(int argc, char **argv)
         {"quality", 0, 0, G_OPTION_ARG_INT, &options.quality, "JPEG quality", "QUALITY"},
         {"mirror", 0, 0, G_OPTION_ARG_NONE, &mirror, "Mirror the primary display", nullptr},
         {"extended", 0, 0, G_OPTION_ARG_NONE, &extended, "Stream a secondary display", nullptr},
-#ifdef _WIN32
         {"virtual-display", 0, 0, G_OPTION_ARG_NONE, &virtual_display, "Use the CableScreen driver", nullptr},
         {"audio", 0, 0, G_OPTION_ARG_NONE, &audio, "Stream Windows playback audio", nullptr},
         {"input", 0, 0, G_OPTION_ARG_NONE, &input, "Allow remote keyboard and mouse", nullptr},
         {"driver", 0, 0, G_OPTION_ARG_STRING, &driver, "Manage the Windows driver (Install or Remove)", "ACTION"},
         {"inf", 0, 0, G_OPTION_ARG_FILENAME, &inf, "Path to signed driver INF", "PATH"},
-#endif
         {"list-monitors", 0, 0, G_OPTION_ARG_NONE, &list, "List available displays", nullptr},
         {"version", 0, 0, G_OPTION_ARG_NONE, &version, "Show the app version", nullptr},
         {},
@@ -378,11 +364,9 @@ int command_line(int argc, char **argv)
         options.viewer = viewer;
     g_free(bind);
     g_free(viewer);
-#ifdef _WIN32
     std::string driver_action = driver ? driver : "", inf_path = inf ? inf : "";
     g_free(driver);
     g_free(inf);
-#endif
     if (!parsed) {
         std::string message = error->message;
         g_error_free(error);
@@ -394,15 +378,11 @@ int command_line(int argc, char **argv)
         g_print("CableScreen " CABLESCREEN_VERSION "\n");
         return 0;
     }
-#ifdef _WIN32
     if (!driver_action.empty()) {
         manage_driver(driver_action, inf_path);
         return 0;
     }
-#endif
     if (list) {
-        if (use_portal())
-            g_print("Select a display in the system picker when streaming starts.\n");
         for (const auto &display : displays())
             g_print("%d %s %dx%d%s\n", display.index, display.name.c_str(),
                 display.width, display.height, display.primary ? " PRIMARY" : "");
@@ -425,14 +405,6 @@ int command_line(int argc, char **argv)
     g_print("Open %s/ in your browser.\n", session.server.url().c_str());
     std::fflush(stdout);
     auto *loop = g_main_loop_new(nullptr, FALSE);
-#ifndef _WIN32
-    auto quit = +[](gpointer data) -> gboolean {
-        g_main_loop_quit(static_cast<GMainLoop *>(data));
-        return G_SOURCE_CONTINUE;
-    };
-    auto interrupt = g_unix_signal_add(SIGINT, quit, loop);
-    auto terminate = g_unix_signal_add(SIGTERM, quit, loop);
-#endif
     struct Monitor { Session *session; GMainLoop *loop; bool failed = false; } monitor{&session, loop};
     auto timer = g_timeout_add(250, +[](gpointer data) -> gboolean {
         auto &monitor = *static_cast<Monitor *>(data);
@@ -446,10 +418,6 @@ int command_line(int argc, char **argv)
     }, &monitor);
     g_main_loop_run(loop);
     g_source_remove(timer);
-#ifndef _WIN32
-    g_source_remove(interrupt);
-    g_source_remove(terminate);
-#endif
     g_main_loop_unref(loop);
     return monitor.failed ? 1 : 0;
 }
@@ -462,14 +430,6 @@ int run_gui()
         for (int i = 0; i < 32 && g_main_context_iteration(nullptr, FALSE); ++i) {}
     });
     WindowState state(ui);
-    ui->set_is_windows(
-#ifdef _WIN32
-        true
-#else
-        false
-#endif
-    );
-#ifdef _WIN32
     ui->set_audio_enabled(true);
     std::unique_ptr<TrayIcon> tray;
     try {
@@ -513,24 +473,7 @@ int run_gui()
         else
             status(state, "After installing the driver and adding a monitor, refresh and choose Existing display.");
     });
-#endif
-    if (use_portal())
-        ui->set_mode_items(model_from({"Choose in system picker"}));
-#ifdef _WIN32
-    else
-        ui->set_mode_items(model_from({"Mirror", "Existing display", "Extend with CableScreen driver"}));
-#else
-    else
-        ui->set_mode_items(model_from({"Mirror", "Existing display"}));
-#endif
-    ui->set_monitor_selectable(!use_portal());
-    ui->set_audio_enabled(
-#ifdef _WIN32
-        true
-#else
-        false
-#endif
-    );
+    ui->set_mode_items(model_from({"Mirror", "Existing display", "Extend with CableScreen driver"}));
     ui->on_start_requested([&state] { start(state); });
     ui->on_stop_requested([&state] { stop(state); });
     ui->on_refresh_requested([&state] { refresh(state, true); });
@@ -543,13 +486,11 @@ int run_gui()
         state.ui->set_viewer_ip(value);
     });
     refresh(state);
-#ifdef _WIN32
     if (tray) {
         ui->show();
         slint::run_event_loop(slint::EventLoopMode::RunUntilQuit);
         return 0;
     }
-#endif
     ui->run();
     return 0;
 }
@@ -557,7 +498,6 @@ int run_gui()
 
 int main(int argc, char **argv)
 {
-#ifdef _WIN32
     if (argc > 1) {
         if (AttachConsole(ATTACH_PARENT_PROCESS) || AllocConsole()) {
             FILE *stream;
@@ -565,25 +505,18 @@ int main(int argc, char **argv)
             freopen_s(&stream, "CONOUT$", "w", stderr);
         }
     }
-#endif
-#if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)
     initialize_desktop();
-#endif
     try {
         if (argc > 1)
             return command_line(argc, argv);
         return run_gui();
     } catch (const std::exception &error) {
-#ifdef _WIN32
         if (argc == 1) {
             const auto message = std::string("CableScreen could not start:\n") + error.what();
             MessageBoxA(nullptr, message.c_str(), "CableScreen", MB_OK | MB_ICONERROR);
         } else {
             g_printerr("%s\n", error.what());
         }
-#else
-        g_printerr("%s\n", error.what());
-#endif
         return 1;
     }
 }

@@ -1,19 +1,9 @@
-#ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <iphlpapi.h>
 #include <netioapi.h>
 #include <bcrypt.h>
-#else
-#include <arpa/inet.h>
-#include <ifaddrs.h>
-#include <net/if.h>
-#ifdef __linux__
-#include <sys/random.h>
-#include <cerrno>
-#endif
-#endif
 
 #include "desktop.hpp"
 
@@ -25,10 +15,6 @@
 #include <cstdlib>
 #include <jpeglib.h>
 #include <stdexcept>
-#ifndef _WIN32
-#include <fstream>
-#include <sstream>
-#endif
 
 MonitorInfo choose_display(const Options &options, const std::vector<MonitorInfo> &available)
 {
@@ -114,7 +100,6 @@ GBytes *encode_frame(GdkPixbuf *source, const Options &options)
 std::vector<Adapter> adapters()
 {
     std::vector<Adapter> result;
-#ifdef _WIN32
     ULONG size = 15000;
     std::vector<unsigned char> buffer(size);
     auto *first = reinterpret_cast<IP_ADAPTER_ADDRESSES *>(buffer.data());
@@ -144,23 +129,6 @@ std::vector<Adapter> adapters()
             g_free(name);
         }
     }
-#else
-    ifaddrs *first = nullptr;
-    if (getifaddrs(&first) == 0) {
-        for (auto *adapter = first; adapter; adapter = adapter->ifa_next) {
-            if (!adapter->ifa_addr || adapter->ifa_addr->sa_family != AF_INET
-                || !(adapter->ifa_flags & IFF_UP) || (adapter->ifa_flags & IFF_LOOPBACK))
-                continue;
-            char address[INET_ADDRSTRLEN];
-            auto *ip = reinterpret_cast<sockaddr_in *>(adapter->ifa_addr);
-            if (inet_ntop(AF_INET, &ip->sin_addr, address, sizeof(address))) {
-                auto *mask = reinterpret_cast<sockaddr_in *>(adapter->ifa_netmask);
-                result.push_back({adapter->ifa_name, address, mask ? ntohl(mask->sin_addr.s_addr) : 0});
-            }
-        }
-        freeifaddrs(first);
-    }
-#endif
     result.push_back({"Loopback", "127.0.0.1"});
     return result;
 }
@@ -188,7 +156,6 @@ std::vector<std::string> viewer_candidates(const Adapter &adapter)
             result.push_back(candidate);
     };
 
-#ifdef _WIN32
     MIB_IPNET_TABLE2 *table = nullptr;
     if (GetIpNetTable2(AF_INET, &table) == NO_ERROR) {
         std::unique_ptr<MIB_IPNET_TABLE2, decltype(&FreeMibTable)> entries(table, FreeMibTable);
@@ -202,61 +169,14 @@ std::vector<std::string> viewer_candidates(const Adapter &adapter)
                 add(address);
         }
     }
-#elif defined(__APPLE__)
-    std::array<const gchar *, 5> args{"/usr/sbin/arp", "-an", "-i", adapter.name.c_str(), nullptr};
-    gchar *stdout_text = nullptr;
-    gint exit_status = 0;
-    if (g_spawn_sync(nullptr, const_cast<gchar **>(args.data()), nullptr, G_SPAWN_STDERR_TO_DEV_NULL,
-            nullptr, nullptr, &stdout_text, nullptr, &exit_status, nullptr)
-        && g_spawn_check_wait_status(exit_status, nullptr) && stdout_text) {
-        std::istringstream output(stdout_text);
-        std::string line;
-        while (std::getline(output, line)) {
-            std::istringstream fields(line);
-            std::string host, address, at, hardware, on, interface;
-            if (fields >> host >> address >> at >> hardware >> on >> interface
-                && address.starts_with('(') && address.ends_with(')')
-                && at == "at" && hardware.find(':') != std::string::npos
-                && on == "on" && interface == adapter.name)
-                add(address.substr(1, address.size() - 2));
-        }
-    }
-    g_free(stdout_text);
-#else
-    std::ifstream cache("/proc/net/arp");
-    std::string line;
-    std::getline(cache, line); // Header
-    while (std::getline(cache, line)) {
-        std::istringstream fields(line);
-        std::string address, hardware, mac, mask, interface;
-        unsigned flags;
-        if (fields >> address >> hardware >> std::hex >> flags >> mac >> mask >> interface
-            && interface == adapter.name && (flags & 0x02) && !(flags & 0x08))
-            add(address);
-    }
-#endif
     return result;
 }
 
 std::string random_token()
 {
     std::array<unsigned char, 24> bytes;
-#ifdef _WIN32
     if (BCryptGenRandom(nullptr, bytes.data(), bytes.size(), BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0)
         throw std::runtime_error("Cannot generate a remote input token.");
-#elif defined(__APPLE__)
-    arc4random_buf(bytes.data(), bytes.size());
-#else
-    size_t offset = 0;
-    while (offset < bytes.size()) {
-        auto count = getrandom(bytes.data() + offset, bytes.size() - offset, 0);
-        if (count < 0 && errno == EINTR)
-            continue;
-        if (count <= 0)
-            throw std::runtime_error("Cannot generate a remote input token.");
-        offset += count;
-    }
-#endif
     std::string token;
     for (auto byte : bytes) {
         token += "0123456789abcdef"[byte >> 4];
@@ -264,7 +184,3 @@ std::string random_token()
     }
     return token;
 }
-
-#ifndef __linux__
-bool use_portal() { return false; }
-#endif

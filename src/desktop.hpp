@@ -50,8 +50,5 @@ std::vector<std::string> viewer_candidates(const Adapter &);
 MonitorInfo choose_display(const Options &, const std::vector<MonitorInfo> &);
 std::string random_token();
 GBytes *encode_frame(GdkPixbuf *, const Options &);
-bool use_portal();
 void initialize_desktop();
-#ifdef _WIN32
 void manage_driver(const std::string &action, const std::string &inf_path = {});
-#endif
