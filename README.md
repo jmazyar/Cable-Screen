@@ -2,6 +2,10 @@
 
 CableScreen streams a Windows desktop over a local network. The C++ host uses Slint. View the stream in a browser or in the C++ and Slint viewer for Android, Linux, and macOS.
 
+![CableScreen host streaming a display over loopback](docs/cablescreen-desktop.jpg)
+
+*Host screenshot from an earlier build.*
+
 ## Windows host
 
 Download the x64 or ARM64 Windows archive from [GitHub Releases](https://github.com/jmazyar/cable-screen/releases). Unpack it and open **CableScreen.exe**. The host is packaged as one executable. Use the same executable with arguments for command-line hosting.
