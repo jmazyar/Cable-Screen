@@ -22,7 +22,7 @@ If discovery shows no candidates, enter the viewer’s IPv4 address directly. Th
 
 ## Viewer
 
-Download the `CableScreen-Viewer` artifact for your device from [GitHub Actions](https://github.com/jmazyar/cable-screen/actions/workflows/desktop-build.yml). The Android ARM64 artifact is a debug-signed APK for sideload testing. On Linux, extract the archive and run **CableScreenViewer**. On macOS, extract and open **CableScreenViewer.app**.
+Viewer builds in GitHub Actions are paused. Use the browser viewer or build the native viewer from source. On Linux, run **CableScreenViewer**. On macOS, open **CableScreenViewer.app**. The Android build produces a debug-signed ARM64 APK for sideload testing.
 
 On Ubuntu, the Linux viewer uses the system Fontconfig and keyboard libraries. Install `libfontconfig1`, `libxkbcommon0`, and `libxkbcommon-x11-0` if they are missing.
 
@@ -76,4 +76,4 @@ git tag -a v1.2.3 -m "CableScreen 1.2.3"
 git push origin v1.2.3
 ```
 
-Release runs build and publish the Windows x64 and ARM64 host ZIPs. Viewer builds are available as artifacts from branch and pull request runs. To fill in missing host archives for an existing tag, run **Build CableScreen** from the default branch and enter the tag in **release_tag**. [Build workflow](https://github.com/jmazyar/cable-screen/actions/workflows/desktop-build.yml)
+Release runs build and publish the Windows x64 and ARM64 host ZIPs. To fill in missing host archives for an existing tag, run **Build CableScreen** from the default branch and enter the tag in **release_tag**. [Build workflow](https://github.com/jmazyar/cable-screen/actions/workflows/desktop-build.yml)
