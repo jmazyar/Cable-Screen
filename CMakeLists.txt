@@ -52,6 +52,11 @@ if(NOT WIN32)
     set_property(TARGET CableScreenViewer PROPERTY SLINT_EMBED_RESOURCES embed-files)
     slint_target_sources(CableScreenViewer src/viewer.slint)
     if(APPLE)
+        # Slint's static C++ archive does not propagate all of winit's macOS frameworks.
+        foreach(framework AppKit Carbon CoreGraphics CoreText CoreVideo QuartzCore IOKit)
+            find_library(CABLESCREEN_${framework} NAMES ${framework} REQUIRED)
+            target_link_libraries(CableScreenViewer PRIVATE "${CABLESCREEN_${framework}}")
+        endforeach()
         set_target_properties(CableScreenViewer PROPERTIES MACOSX_BUNDLE TRUE
             MACOSX_BUNDLE_GUI_IDENTIFIER com.cablescreen.viewer)
     endif()

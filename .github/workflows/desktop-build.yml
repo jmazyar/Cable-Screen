@@ -83,6 +83,7 @@ jobs:
 
   desktop-viewer:
     name: Viewer ${{ matrix.name }}
+    if: github.ref_type != 'tag' && !inputs.release_tag
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -124,6 +125,7 @@ jobs:
 
   android-viewer:
     name: Viewer Android ARM64
+    if: github.ref_type != 'tag' && !inputs.release_tag
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:

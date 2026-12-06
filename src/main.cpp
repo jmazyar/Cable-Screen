@@ -261,7 +261,7 @@ public:
         data_.uCallbackMessage = tray_message;
         data_.hIcon = LoadIconW(klass.hInstance, MAKEINTRESOURCEW(1));
         if (!data_.hIcon)
-            data_.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+            data_.hIcon = LoadIcon(nullptr, IDI_APPLICATION);
         wcscpy_s(data_.szTip, L"CableScreen");
         if (!Shell_NotifyIconW(NIM_ADD, &data_)) {
             DestroyWindow(window_);

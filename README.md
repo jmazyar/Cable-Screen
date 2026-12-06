@@ -76,4 +76,4 @@ git tag -a v1.2.3 -m "CableScreen 1.2.3"
 git push origin v1.2.3
 ```
 
-The [build workflow](https://github.com/jmazyar/cable-screen/actions/workflows/desktop-build.yml) publishes the Windows x64 and ARM64 host ZIPs. Viewer builds are available as workflow artifacts. To fill in missing host archives for an existing tag, run **Build CableScreen** from the default branch and enter the tag in **release_tag**.
+Release runs build and publish the Windows x64 and ARM64 host ZIPs. Viewer builds are available as artifacts from branch and pull request runs. To fill in missing host archives for an existing tag, run **Build CableScreen** from the default branch and enter the tag in **release_tag**. [Build workflow](https://github.com/jmazyar/cable-screen/actions/workflows/desktop-build.yml)
