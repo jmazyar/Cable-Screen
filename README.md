@@ -4,7 +4,7 @@ CableScreen streams a desktop to a browser over a local network. The host is a n
 
 ## Download and run
 
-GitHub Actions builds x64 and ARM64 archives for Windows, macOS, and Linux. Open a successful **Build CableScreen** run under **Actions** and download the archive for your host.
+Download the x64 or ARM64 archive for your host from [GitHub Releases](https://github.com/jmazyar/cable-screen/releases). For builds between releases, open a successful **Build CableScreen** run under **Actions** and download its artifact.
 
 | Host | How to run |
 | --- | --- |
@@ -60,7 +60,7 @@ ctest --test-dir build --output-on-failure
 cmake --install build --prefix dist/CableScreen
 ```
 
-The [GitHub Actions workflow](.github/workflows/desktop-build.yml) packages artifacts on pushes, pull requests, and manual runs. The installed browser page is embedded in the executable.
+The [GitHub Actions workflow](.github/workflows/desktop-build.yml) packages artifacts on pushes, pull requests, and manual runs. Pushing a version tag such as `v1.0.0` publishes a GitHub Release after all six builds pass. The installed browser page is embedded in the executable.
 
 ## Command line
 
