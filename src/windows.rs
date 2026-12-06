@@ -172,7 +172,7 @@ pub fn ipv4_interfaces() -> Vec<(u32, String, String, Ipv4Addr, u8)> {
             },
             Ndis::IfOperStatusUp,
         },
-        Networking::WinSock::{IpDadStateDeprecated, SOCKADDR_IN},
+        Networking::WinSock::SOCKADDR_IN,
     };
 
     fn decode(value: *const u16) -> String {
@@ -218,13 +218,14 @@ pub fn ipv4_interfaces() -> Vec<(u32, String, String, Ipv4Addr, u8)> {
                 let description = decode(adapter.Description);
                 let index = adapter.Anonymous1.Anonymous.IfIndex;
                 let mut next = adapter.FirstUnicastAddress;
+                // Match the GTK host: list addresses reported for an active adapter.
+                // Duplicate-address detection still applies when we add an address.
                 while let Some(entry) = next.as_ref() {
                     next = entry.Next;
                     let socket = entry.Address.lpSockaddr;
                     if socket.is_null()
                         || (*socket).sa_family != AF_INET
                         || entry.Address.iSockaddrLength < size_of::<SOCKADDR_IN>() as i32
-                        || entry.DadState < IpDadStateDeprecated
                     {
                         continue;
                     }
