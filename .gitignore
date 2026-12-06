@@ -1,0 +1,40 @@
+# Python environments, bytecode, and test output
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Visual Studio and Windows driver build output
+.vs/
+*.vcxproj.user
+*.suo
+*.user
+driver/Debug/
+driver/Release/
+driver/x64/
+driver/ARM64/
+driver/**/*.dll
+driver/**/*.sys
+driver/**/*.cat
+driver/**/*.obj
+driver/**/*.pdb
+driver/**/*.lib
+driver/**/*.exp
+driver/**/*.tmh
+driver/**/*.tlog
+driver/**/*.cer
+driver/**/*.pfx
+driver/**/*.pvk
+/build/
+/dist/
+
+# Local settings and desktop metadata
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+Thumbs.db

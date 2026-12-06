@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CableScreen</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10141c;color:#e5eaf2;font:15px system-ui;display:flex;flex-direction:column;height:100vh}
+header{display:flex;align-items:center;gap:12px;padding:12px 18px;background:#1a2230;flex-wrap:wrap}
+strong{font-size:18px}button,input{font:inherit;border:1px solid #49566b;border-radius:7px;padding:8px 12px;color:inherit;background:#262f40}
+button{cursor:pointer}button:disabled{opacity:.5;cursor:default}#connect{background:#2463be}#status{margin-left:auto;color:#a8bbce}
+main{flex:1;min-height:0;display:grid;grid-template:100% / 100%;place-items:center;position:relative;background:#05070a}
+img{width:100%;height:100%;object-fit:contain;min-height:0;display:none}#hint{position:absolute;text-align:center;padding:24px;color:#a7b3c5}
+main:fullscreen{background:#000}main:fullscreen img{display:block}
+</style></head>
+<body><header><strong>CableScreen</strong>
+<button id="connect">Connect</button><button id="stop" disabled>Disconnect</button><button id="sound" hidden>Enable audio</button><button id="control" aria-pressed="false">Control Windows</button><button id="full">Fullscreen</button><span id="status" role="status">Disconnected</span></header>
+<main id="display" tabindex="0"><div id="hint">Waiting for the Windows display.</div><img id="frame" alt="Windows desktop" draggable="false"></main>
+<script>
+const $=id=>document.getElementById(id);
+let session=null, currentURL=null;
+let audioSession=null, audioContext=null;
+let controlling=false, pointerStart=null, inputQueue=Promise.resolve(), controlSession=null;
+let lastMove=0, movePending=false;
+const inputToken='__INPUT_TOKEN__';
+const hasAudio=__AUDIO_ENABLED__;
+
+function stopAudio(){
+ if(audioSession)audioSession.abort();
+ audioSession=null;
+ if(audioContext)audioContext.close().catch(()=>{});
+ audioContext=null;
+ $('sound').textContent='Enable audio';
+}
+async function playAudio(){
+ if(audioSession){stopAudio();return}
+ const controller=new AbortController();
+ audioSession=controller;
+ try{
+  const AudioContext=window.AudioContext||window.webkitAudioContext;
+  const context=new AudioContext();
+  audioContext=context;
+  await context.resume();
+  $('sound').textContent='Mute audio';
+  let sequence=0, nextTime=0;
+  while(!controller.signal.aborted){
+   const response=await fetch('/audio?after='+sequence,{cache:'no-store',signal:controller.signal});
+   if(response.status===204)continue;
+   if(!response.ok)throw new Error(await response.text());
+   const [rate,channels]=response.headers.get('X-Audio-Format').split(',').map(Number);
+   const bytes=new DataView(await response.arrayBuffer());
+   if(controller.signal.aborted)break;
+   sequence=Number(response.headers.get('X-Frame-Sequence'));
+   const samples=bytes.byteLength/(2*channels);
+   const now=context.currentTime;
+   if(nextTime>now+0.2)continue;
+   const buffer=context.createBuffer(Math.min(channels,2),samples,rate);
+   for(let channel=0;channel<buffer.numberOfChannels;channel++){
+    const data=buffer.getChannelData(channel);
+    for(let i=0;i<samples;i++)data[i]=bytes.getInt16(2*(i*channels+channel),true)/32768;
+   }
+   const source=context.createBufferSource();
+   source.buffer=buffer;
+   source.connect(context.destination);
+   nextTime=nextTime<now?now+0.04:nextTime;
+   source.start(nextTime);
+   nextTime+=buffer.duration;
+  }
+ }catch(error){
+  if(audioSession===controller){stopAudio();$('status').textContent=error.message}
+ }
+}
+
+function setControl(enabled){
+ if(controlSession)controlSession.abort();
+ controlSession=enabled?new AbortController():null;
+ controlling=enabled;
+ pointerStart=null;
+ $('control').setAttribute('aria-pressed',String(enabled));
+ $('control').textContent=!inputToken?'Windows control off':enabled?'Stop controlling Windows':'Control Windows';
+ if(enabled)$('display').focus();
+}
+function input(event){
+ const controller=controlSession;
+ inputQueue=inputQueue.then(async()=>{
+  if(!controller||controller.signal.aborted)return;
+  const response=await fetch('/input',{
+   method:'POST',headers:{'Content-Type':'application/json','X-CableScreen-Input':inputToken},
+   body:JSON.stringify(event),signal:controller.signal
+  });
+  if(!response.ok)$('status').textContent='Windows input is unavailable';
+ }).catch(()=>{if(!controller?.signal.aborted)$('status').textContent='Windows input is unavailable'});
+ return inputQueue;
+}
+function picturePoint(event){
+ const image=$('frame');
+ if(!image.naturalWidth)return null;
+ const box=image.getBoundingClientRect();
+ const scale=Math.min(box.width/image.naturalWidth,box.height/image.naturalHeight);
+ const width=image.naturalWidth*scale, height=image.naturalHeight*scale;
+ if(!width||!height)return null;
+ const x=(event.clientX-box.left-(box.width-width)/2)/width;
+ const y=(event.clientY-box.top-(box.height-height)/2)/height;
+ return x>=0&&x<=1&&y>=0&&y<=1?{x,y}:null;
+}
+$('sound').hidden=!hasAudio;
+$('sound').onclick=playAudio;
+$('control').textContent=inputToken?'Control Windows':'Windows control off';
+$('control').onclick=()=>{
+ if(!inputToken){
+  $('status').textContent='Enable “Allow Mac keyboard and mouse” in the Windows launcher and restart the stream.';
+  return;
+ }
+ if(!session){
+  $('status').textContent='Connect to the Windows display first.';
+  return;
+ }
+ setControl(!controlling);
+};
+$('display').addEventListener('contextmenu',event=>{if(controlling)event.preventDefault()});
+$('display').addEventListener('pointermove',event=>{
+ if(!controlling||pointerStart||movePending||event.buttons)return;
+ const now=performance.now();
+ if(now-lastMove<40)return;
+ const point=picturePoint(event);
+ if(!point)return;
+ lastMove=now;
+ movePending=true;
+ input({type:'move',...point}).finally(()=>{movePending=false});
+});
+$('display').addEventListener('pointerdown',event=>{
+ if(!controlling)return;
+ pointerStart=picturePoint(event);
+ if(pointerStart){
+  $('display').focus();
+  $('display').setPointerCapture(event.pointerId);
+ }
+});
+$('display').addEventListener('pointercancel',()=>{pointerStart=null});
+$('display').addEventListener('pointerup',event=>{
+ if(!controlling||!pointerStart)return;
+ const start=pointerStart, end=picturePoint(event);
+ pointerStart=null;
+ if(!end)return;
+ const dragged=Math.hypot(end.x-start.x,end.y-start.y)>0.004;
+ input({type:dragged?'drag':'click',...end,startX:start.x,startY:start.y,button:event.button});
+});
+$('display').addEventListener('wheel',event=>{
+ const point=controlling&&picturePoint(event);
+ if(!point)return;
+ event.preventDefault();
+ input({type:'scroll',...point,dx:Math.sign(event.deltaX),dy:-Math.sign(event.deltaY)});
+},{passive:false});
+$('display').addEventListener('keydown',event=>{
+ if(!controlling||event.isComposing||!event.key)return;
+ if(event.key.length!==1&&!/^(Arrow(Left|Right|Up|Down)|F([1-9]|1[0-2])|Backspace|Delete|Enter|Escape|Home|End|PageUp|PageDown|Tab)$/.test(event.key))return;
+ event.preventDefault();
+ const shortcut=event.metaKey||event.ctrlKey;
+ const key=shortcut&&/^Key[A-Z]$/.test(event.code)?event.code.slice(3).toLowerCase():event.key;
+ input({type:'key',key,ctrl:shortcut,alt:event.altKey,shift:event.shiftKey});
+});
+function reset(){
+ stopAudio();setControl(false);
+ if(session)session.abort(); session=null;
+ if(currentURL)URL.revokeObjectURL(currentURL);currentURL=null;
+ $('frame').removeAttribute('src');$('frame').style.display='none';$('hint').style.display='block';
+ $('connect').disabled=false;$('stop').disabled=true;$('status').textContent='Disconnected';
+}
+async function connect(){
+ reset();
+ const controller=new AbortController();session=controller;
+ $('connect').disabled=true;$('stop').disabled=false;
+ let sequence=0, count=0, start=performance.now();
+ $('status').textContent='Connecting…';
+ const requestFrame=after=>fetch('/frame?after='+after,{cache:'no-store',signal:controller.signal})
+  .then(async response=>{
+   if(response.status===204)return null;
+   if(!response.ok)throw new Error(await response.text());
+   return {blob:await response.blob(),sequence:Number(response.headers.get('X-Frame-Sequence'))};
+  })
+  .then(frame=>({frame}),error=>({error}));
+ try{
+  let pending=requestFrame(sequence);
+  while(!controller.signal.aborted){
+   const {frame,error}=await pending;
+   if(error)throw error;
+   if(controller.signal.aborted)break;
+   if(frame)sequence=frame.sequence;
+   pending=requestFrame(sequence);
+   if(!frame)continue;
+   const url=URL.createObjectURL(frame.blob);
+   const preview=new Image();preview.src=url;
+   try{await preview.decode()}catch(e){URL.revokeObjectURL(url);throw e}
+   if(controller.signal.aborted){URL.revokeObjectURL(url);break}
+   const previous=currentURL;currentURL=url;$('frame').src=url;
+   if(previous)URL.revokeObjectURL(previous);
+   $('frame').style.display='block';$('hint').style.display='none';
+   count++;const elapsed=performance.now()-start;
+   if(elapsed>=1000){$('status').textContent='Live · '+Math.round(count*1000/elapsed)+' FPS';start=performance.now();count=0}
+  }
+ }catch(e){if(session===controller){reset();$('status').textContent=e.message||'Connection lost'}}
+}
+$('connect').onclick=connect;$('stop').onclick=reset;
+$('full').onclick=async()=>{
+ try{
+  if(document.fullscreenElement)await document.exitFullscreen();
+  else await $('display').requestFullscreen();
+  if(controlling)$('display').focus();
+ }catch(e){$('status').textContent='Fullscreen unavailable; use browser fullscreen.'}
+};
+window.addEventListener('pagehide',reset);
+window.addEventListener('pageshow',connect);
+</script></body></html>
