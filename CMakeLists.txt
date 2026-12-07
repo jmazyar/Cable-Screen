@@ -18,17 +18,19 @@ if(NOT TARGET Slint::Slint)
     FetchContent_MakeAvailable(Slint)
 endif()
 
+# Header-only HTTP library shared by the host and the native viewer. TLS is wired up per target.
+set(HTTPLIB_INSTALL OFF CACHE BOOL "" FORCE)
+set(HTTPLIB_USE_OPENSSL_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+set(HTTPLIB_USE_ZLIB_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+set(HTTPLIB_USE_BROTLI_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+set(HTTPLIB_USE_ZSTD_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(httplib
+    GIT_REPOSITORY https://github.com/yhirose/cpp-httplib.git
+    GIT_TAG v0.30.0
+    GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(httplib)
+
 if(NOT WIN32)
-    set(HTTPLIB_INSTALL OFF CACHE BOOL "" FORCE)
-    set(HTTPLIB_USE_OPENSSL_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
-    set(HTTPLIB_USE_ZLIB_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
-    set(HTTPLIB_USE_BROTLI_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
-    set(HTTPLIB_USE_ZSTD_IF_AVAILABLE OFF CACHE BOOL "" FORCE)
-    FetchContent_Declare(httplib
-        GIT_REPOSITORY https://github.com/yhirose/cpp-httplib.git
-        GIT_TAG v0.30.0
-        GIT_SHALLOW TRUE)
-    FetchContent_MakeAvailable(httplib)
     FetchContent_Declare(miniaudio
         GIT_REPOSITORY https://github.com/mackron/miniaudio.git
         GIT_TAG 0.11.23
@@ -69,38 +71,52 @@ if(NOT WIN32)
     return()
 endif()
 
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(HOST_LIBS REQUIRED glib-2.0 gio-2.0 gdk-pixbuf-2.0
-    libsoup-3.0>=3.2 libjpeg)
+# Windows host: one self-contained executable. Every third-party library is linked statically,
+# so CableScreen.exe depends only on DLLs that ship with Windows.
 FetchContent_Declare(nlohmann_json
     GIT_REPOSITORY https://github.com/nlohmann/json.git
     GIT_TAG v3.12.0
     GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(nlohmann_json)
+
+set(OPENSSL_USE_STATIC_LIBS TRUE)
+find_package(OpenSSL 3.0 REQUIRED)
+find_path(JPEG_INCLUDE_DIR jpeglib.h REQUIRED)
+find_library(JPEG_STATIC_LIBRARY NAMES libjpeg.a jpeg-static REQUIRED)
+
 add_library(host-dependencies INTERFACE)
-target_include_directories(host-dependencies INTERFACE ${HOST_LIBS_STATIC_INCLUDE_DIRS})
-target_compile_options(host-dependencies INTERFACE ${HOST_LIBS_CFLAGS_OTHER})
-target_link_libraries(host-dependencies INTERFACE ${HOST_LIBS_STATIC_LDFLAGS})
-target_link_libraries(host-dependencies INTERFACE ws2_32)
-find_program(GLIB_COMPILE_RESOURCES glib-compile-resources REQUIRED)
+target_include_directories(host-dependencies INTERFACE "${JPEG_INCLUDE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_definitions(host-dependencies INTERFACE CPPHTTPLIB_OPENSSL_SUPPORT
+    NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+target_link_libraries(host-dependencies INTERFACE httplib::httplib OpenSSL::SSL OpenSSL::Crypto
+    ws2_32 crypt32 bcrypt)
 
-set(resource "${CMAKE_CURRENT_BINARY_DIR}/viewer-resource.cpp")
+# Bundle the browser viewer page and the driver script into the executable.
+set(resource "${CMAKE_CURRENT_BINARY_DIR}/resources.cpp")
 add_custom_command(OUTPUT "${resource}"
-    COMMAND "${GLIB_COMPILE_RESOURCES}" --generate-source --target "${resource}"
-        --sourcedir "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/src/resources.xml"
-    DEPENDS src/resources.xml viewer.html driver/Manage-Driver.ps1 VERBATIM)
+    COMMAND "${CMAKE_COMMAND}" -DOUTPUT=${resource}
+        "-DRESOURCES=viewer_html=${CMAKE_CURRENT_SOURCE_DIR}/viewer.html$<SEMICOLON>manage_driver_script=${CMAKE_CURRENT_SOURCE_DIR}/driver/Manage-Driver.ps1"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake"
+    DEPENDS cmake/embed.cmake viewer.html driver/Manage-Driver.ps1 VERBATIM)
 
-add_library(viewer-resource OBJECT "${resource}")
-target_link_libraries(viewer-resource PRIVATE host-dependencies)
-add_library(host-objects OBJECT src/main.cpp src/server.cpp src/desktop.cpp)
+add_library(host-server OBJECT src/server.cpp "${resource}")
+target_compile_features(host-server PUBLIC cxx_std_20)
+target_link_libraries(host-server PUBLIC host-dependencies)
+
+add_library(host-objects OBJECT src/main.cpp src/desktop.cpp src/windows.cpp)
 set_property(TARGET host-objects PROPERTY SLINT_EMBED_RESOURCES embed-files)
 slint_target_sources(host-objects src/main.slint)
 target_compile_features(host-objects PRIVATE cxx_std_20)
 target_compile_definitions(host-objects PRIVATE CABLESCREEN_VERSION="${PROJECT_VERSION}")
 target_link_libraries(host-objects PUBLIC host-dependencies Threads::Threads Slint::Slint)
 target_link_libraries(host-objects PRIVATE nlohmann_json::nlohmann_json)
-add_executable(CableScreen $<TARGET_OBJECTS:viewer-resource>)
-target_link_libraries(CableScreen PRIVATE host-objects)
+target_link_libraries(host-objects PUBLIC "${JPEG_STATIC_LIBRARY}" iphlpapi user32 gdi32 ole32
+    uuid shell32 comdlg32 imm32)
+
+add_executable(CableScreen)
+target_link_libraries(CableScreen PRIVATE host-objects host-server)
+# Static C++ runtime, libunwind and winpthreads: no MinGW DLLs next to the executable.
+target_link_options(CableScreen PRIVATE -static)
 find_program(CMAKE_RC_COMPILER NAMES windres llvm-windres REQUIRED)
 enable_language(RC)
 configure_file(packaging/windows-icon.rc.in windows-icon.rc @ONLY)
@@ -111,10 +127,6 @@ if(CMAKE_RC_COMPILER MATCHES "llvm-windres" AND CMAKE_SYSTEM_PROCESSOR MATCHES "
     set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/windows-icon.rc" PROPERTIES
         COMPILE_OPTIONS "--target=aarch64-w64-mingw32")
 endif()
-target_sources(host-objects PRIVATE src/windows.cpp)
-target_compile_definitions(host-objects PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
-target_link_libraries(host-objects PUBLIC ws2_32 iphlpapi user32 gdi32 ole32
-    uuid bcrypt shell32 comdlg32 imm32 propsys)
 set_target_properties(CableScreen PROPERTIES WIN32_EXECUTABLE TRUE)
 
 install(TARGETS CableScreen
@@ -122,8 +134,8 @@ install(TARGETS CableScreen
     BUNDLE DESTINATION . COMPONENT CableScreen)
 include(CTest)
 if(BUILD_TESTING)
-    add_executable(protocol-test src/protocol-test.cpp src/server.cpp $<TARGET_OBJECTS:viewer-resource>)
-    target_compile_features(protocol-test PRIVATE cxx_std_20)
-    target_link_libraries(protocol-test PRIVATE host-dependencies Threads::Threads)
+    add_executable(protocol-test src/protocol-test.cpp)
+    target_link_libraries(protocol-test PRIVATE host-server Threads::Threads)
+    target_link_options(protocol-test PRIVATE -static)
     add_test(NAME protocol COMMAND protocol-test)
 endif()

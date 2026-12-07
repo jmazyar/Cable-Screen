@@ -2,19 +2,19 @@
 
 CableScreen streams a Windows desktop over a local network. The C++ host uses Slint. View the stream in a browser or in the C++ and Slint viewer for Android, Linux, and macOS.
 
-![CableScreen host streaming a display over loopback](docs/cablescreen-desktop.jpg)
-
-*Host screenshot from an earlier build.*
+![CableScreen host window while streaming](docs/cablescreen-host.png)
 
 ## Windows host
 
-Download the x64 or ARM64 Windows archive from [GitHub Releases](https://github.com/jmazyar/cable-screen/releases). Unpack the archive and open **CableScreen.exe**. The archive includes the runtime DLLs and GIO TLS module required by the host.
+Download **CableScreen-Windows-x64.exe** or **CableScreen-Windows-arm64.exe** from [GitHub Releases](https://github.com/jmazyar/cable-screen/releases) and run it. The host is a single portable executable: it needs no installer, no DLLs and no other files beside it, so it also runs from a USB drive. The matching ZIP contains the same executable plus the licenses of the statically linked libraries.
 
 1. Connect the host and viewer to the same trusted Wi-Fi, Ethernet, or Thunderbolt network.
 2. Select the Windows network adapter. For a test on the host itself, select **Loopback** and leave the viewer address blank.
-3. Enter the viewer’s IPv4 address or select a discovered address from the dropdown beside the editable field. **Refresh adapters and displays** updates adapter and viewer discovery.
+3. Type the viewer’s IPv4 address, or open the dropdown at the end of the field to pick an address discovered on the selected adapter. **Refresh adapters and displays** updates the adapters, displays and discovered viewers.
 4. Choose **Mirror**, **Existing display**, or **Extend with CableScreen driver**, then click **Start**.
-5. Open the browser URL in a browser, or enter the native viewer URL in CableScreen Viewer.
+5. Open the viewer URL in a browser or in CableScreen Viewer. **Copy** puts it on the clipboard.
+
+Under **Play audio on**, choose **Host PC** to keep sound on the Windows machine, or **Viewer PC** to stream what the host’s default playback device plays to the viewer. The viewer decides which of its own speakers to use.
 
 Use **Low bandwidth** on a slower connection or **Sharp text** for documents and drawings on a fast connection. **Sharp text** preserves more color detail and uses more bandwidth. You can also lower **Maximum resolution** if playback stutters.
 
@@ -24,7 +24,7 @@ If discovery shows no candidates, enter the viewer’s IPv4 address directly. Th
 
 The browser can prevent the display from sleeping while connected when it is served over HTTPS and the viewer tab is visible. To enable HTTPS, enter a PEM certificate and matching private-key path in the host before starting the stream, or pass `--tls-cert PATH --tls-key PATH` to the command-line host. The certificate must be trusted by viewer devices and include the host IP address in its subject alternative names. Install the issuing CA or self-signed certificate in each viewer device’s trust store; do not bypass certificate warnings.
 
-With HTTPS enabled, the browser URL uses the configured port (8765 by default), and the native viewer URL uses HTTP on the next port (8766 by default). Allow both ports through the host firewall when using both viewer types. Without HTTPS, the browser reports that screen wake lock is unavailable; an untrusted certificate will prevent the browser from opening the page normally. Native viewer builds request the platform’s screen-awake mechanism while connected and release it on disconnect.
+With HTTPS enabled, the viewer URL uses the configured port (8765 by default), and CableScreen Viewer connects over HTTP on the next port (8766 by default); the host shows that address under the viewer URL. Allow both ports through the host firewall when using both viewer types. Without HTTPS, the browser reports that screen wake lock is unavailable; an untrusted certificate will prevent the browser from opening the page normally. Native viewer builds request the platform’s screen-awake mechanism while connected and release it on disconnect.
 
 ## Viewer
 
@@ -32,7 +32,7 @@ Viewer builds in GitHub Actions are paused. Use the browser viewer or build the 
 
 On Ubuntu, the Linux viewer uses the system Fontconfig and keyboard libraries. Install `libfontconfig1`, `libxkbcommon0`, and `libxkbcommon-x11-0` if they are missing.
 
-Enter the native viewer URL and choose **Connect**. To hear the stream, enable **Windows audio** on the host and choose the host playback device to capture. On the viewer, choose an output and click **Play audio**. Use **Mute** before changing viewer output devices. **System default** follows the viewer’s system audio routing.
+Enter the viewer URL and choose **Connect**. To hear the stream, set **Play audio on** to **Viewer PC** on the host. On the viewer, choose an output and click **Play audio**. Use **Mute** before changing viewer output devices. **System default** follows the viewer’s system audio routing.
 
 Enable **Allow remote keyboard and mouse** on the host and choose **Control Windows** on the viewer. The native viewer sends keys, clicks, and taps. For native Windows touch and pen events, including pressure and tilt when the device reports them, open the browser viewer and turn on **Control Windows**. The browser path supports one active touch or pen contact at a time.
 
@@ -56,14 +56,7 @@ Use `-Platform ARM64` for ARM64. Submit the output for [Windows driver signing](
 
 Use CMake, Git, and a C++20 compiler. If Slint 1.19 is installed, point CMake at its package with `CMAKE_PREFIX_PATH`. Otherwise CMake builds Slint from source and needs Rust 1.95 or newer on the build machine.
 
-For the host, use an MSYS2 CLANG64 or CLANGARM64 shell and install the dependencies listed in the [Windows build workflow](.github/workflows/desktop-build.yml). The Windows archive includes the required runtime DLLs and GIO TLS module. For the viewer, configure from Linux or macOS. A Linux source build also needs the Fontconfig, xkbcommon, Wayland, and GIO development libraries.
-
-On Windows, build the static HTTP library before configuring CMake.
-
-```sh
-bash packaging/build-static-libsoup.sh "$PWD/build/static-deps/libsoup"
-export PKG_CONFIG_PATH="$(cygpath -am "$PWD/build/static-deps/libsoup/lib/pkgconfig")${PKG_CONFIG_PATH:+;$PKG_CONFIG_PATH}"
-```
+For the host, use an MSYS2 CLANG64 or CLANGARM64 shell and install the packages listed in the [Windows build workflow](.github/workflows/desktop-build.yml): Clang, LLVM, CMake, Ninja, OpenSSL and libjpeg-turbo. CMake fetches Slint, cpp-httplib and nlohmann/json, and links every library statically, so the build produces one self-contained **CableScreen.exe**. For the viewer, configure from Linux or macOS. A Linux source build also needs the Fontconfig, xkbcommon, Wayland, and GIO development libraries.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -71,7 +64,7 @@ cmake --build build --parallel
 cmake --install build --prefix dist
 ```
 
-On Windows, run `ctest --test-dir build --output-on-failure` for the protocol tests and `bash packaging/windows.sh dist` to stage the executable and required runtime files. On Android, install JDK 17, Gradle 8.11, and the SDK, NDK, and CMake versions in [the Android build](android/build.gradle.kts). Add the Rust target with `rustup target add aarch64-linux-android` and run `gradle -p android assembleDebug`.
+On Windows, run `ctest --test-dir build --output-on-failure` for the protocol tests and `bash packaging/windows.sh dist` to confirm the executable imports only Windows system DLLs and to stage the third-party licenses. On Android, install JDK 17, Gradle 8.11, and the SDK, NDK, and CMake versions in [the Android build](android/build.gradle.kts). Add the Rust target with `rustup target add aarch64-linux-android` and run `gradle -p android assembleDebug`.
 
 ## Publish a Windows release
 
@@ -82,4 +75,4 @@ git tag -a v1.2.3 -m "CableScreen 1.2.3"
 git push origin v1.2.3
 ```
 
-Release runs build and publish the Windows x64 and ARM64 host ZIPs. To fill in missing host archives for an existing tag, run **Build CableScreen** from the default branch and enter the tag in **release_tag**. [Build workflow](https://github.com/jmazyar/cable-screen/actions/workflows/desktop-build.yml)
+Release runs build and publish the standalone Windows x64 and ARM64 host executables and their ZIPs. To fill in missing host archives for an existing tag, run **Build CableScreen** from the default branch and enter the tag in **release_tag**. [Build workflow](https://github.com/jmazyar/cable-screen/actions/workflows/desktop-build.yml)

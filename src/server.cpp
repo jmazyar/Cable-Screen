@@ -1,40 +1,25 @@
 #include "server.hpp"
+#include "resources.hpp"
+
+#include <httplib.h>
 
 #include <algorithm>
 #include <charconv>
-#include <cstring>
 #include <stdexcept>
 #include <string_view>
 
 namespace {
-void response(SoupServerMessage *message, guint status, const char *type = nullptr,
-              const char *body = nullptr, gsize length = 0)
+constexpr auto poll_timeout = std::chrono::seconds(3);
+
+void error_response(httplib::Response &response, int status, std::string_view text)
 {
-    auto *headers = soup_server_message_get_response_headers(message);
-    soup_message_headers_replace(headers, "Cache-Control", "no-store");
-    soup_message_headers_replace(headers, "X-Content-Type-Options", "nosniff");
-    soup_message_headers_replace(headers, "Referrer-Policy", "no-referrer");
-    soup_message_headers_replace(headers, "Content-Security-Policy",
-        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-        "img-src blob:; connect-src 'self'; frame-ancestors 'none'");
-    soup_server_message_set_status(message, status, nullptr);
-    if (type)
-        soup_server_message_set_response(message, type, SOUP_MEMORY_COPY, body, length);
+    response.status = status;
+    response.set_content(std::string(text), "text/plain; charset=utf-8");
 }
 
-void error_response(SoupServerMessage *message, guint status, std::string_view text)
+bool token_matches(const std::string &header, const std::string &expected)
 {
-    response(message, status, "text/plain; charset=utf-8", text.data(), text.size());
-}
-
-bool equals(const char *header, const std::string &expected)
-{
-    return header && expected == header;
-}
-
-bool token_matches(const char *header, const std::string &expected)
-{
-    if (!header || std::strlen(header) != expected.size())
+    if (header.size() != expected.size())
         return false;
     unsigned difference = 0;
     for (size_t i = 0; i < expected.size(); ++i)
@@ -44,22 +29,52 @@ bool token_matches(const char *header, const std::string &expected)
 
 void replace_marker(std::string &text, std::string_view marker, std::string_view value)
 {
-    text.replace(text.find(marker), marker.size(), value);
+    const auto position = text.find(marker);
+    if (position == std::string::npos)
+        throw std::runtime_error("The embedded viewer page is damaged.");
+    text.replace(position, marker.size(), value);
 }
 }
 
-void Frames::publish(GBytes *bytes, std::string format)
+bool parse_ipv4(const std::string &text, std::uint32_t &address)
 {
-    std::lock_guard lock(mutex_);
-    latest_.data = {bytes, g_bytes_unref};
-    latest_.format = std::move(format);
-    ++latest_.sequence;
+    std::uint32_t result = 0;
+    const char *cursor = text.data();
+    const char *end = text.data() + text.size();
+    for (int part = 0; part < 4; ++part) {
+        if (part && (cursor == end || *cursor++ != '.'))
+            return false;
+        unsigned value = 0;
+        const auto parsed = std::from_chars(cursor, end, value);
+        if (parsed.ec != std::errc{} || parsed.ptr == cursor || parsed.ptr - cursor > 3 || value > 255)
+            return false;
+        cursor = parsed.ptr;
+        result = (result << 8) | value;
+    }
+    if (cursor != end)
+        return false;
+    address = result;
+    return true;
+}
+
+void Frames::publish(std::string bytes, std::string format)
+{
+    {
+        std::lock_guard lock(mutex_);
+        latest_.data = std::make_shared<const std::string>(std::move(bytes));
+        latest_.format = std::move(format);
+        ++latest_.sequence;
+    }
+    changed_.notify_all();
 }
 
 void Frames::fail(std::string error)
 {
-    std::lock_guard lock(mutex_);
-    latest_.error = std::move(error);
+    {
+        std::lock_guard lock(mutex_);
+        latest_.error = std::move(error);
+    }
+    changed_.notify_all();
 }
 
 Snapshot Frames::read() const
@@ -68,245 +83,203 @@ Snapshot Frames::read() const
     return latest_;
 }
 
+Snapshot Frames::wait(std::uint64_t after, std::chrono::steady_clock::time_point deadline,
+                      const std::atomic<bool> &stop) const
+{
+    std::unique_lock lock(mutex_);
+    changed_.wait_until(lock, deadline, [&] {
+        return stop || !latest_.error.empty() || (latest_.sequence > after && latest_.data);
+    });
+    return latest_;
+}
+
+void Frames::wake() const
+{
+    // Taking the lock orders the wake-up after any state the waiter's predicate reads.
+    std::lock_guard lock(mutex_);
+    changed_.notify_all();
+}
+
 Server::Server(Frames &video, Frames *audio, Input input, std::string token,
                std::string tls_certificate, std::string tls_private_key)
     : video_(video), audio_(audio), input_(std::move(input)), token_(std::move(token)),
-      tls_certificate_(std::move(tls_certificate)), tls_private_key_(std::move(tls_private_key)),
-      server_(nullptr)
+      page_(resources::viewer_html), tls_certificate_(std::move(tls_certificate)),
+      tls_private_key_(std::move(tls_private_key))
 {
     if (tls_certificate_.empty() != tls_private_key_.empty())
         throw std::runtime_error("Specify both the TLS certificate and private key.");
-    server_ = soup_server_new(nullptr, nullptr);
-    auto *resource = g_resources_lookup_data("/com/cablescreen/viewer.html", G_RESOURCE_LOOKUP_FLAGS_NONE, nullptr);
-    gsize length;
-    auto *data = static_cast<const char *>(g_bytes_get_data(resource, &length));
-    page_.assign(data, length);
-    g_bytes_unref(resource);
     replace_marker(page_, "__INPUT_TOKEN__", token_);
     replace_marker(page_, "__AUDIO_ENABLED__", audio_ ? "true" : "false");
-
-    soup_server_add_early_handler(server_, nullptr, early, this, nullptr);
-    soup_server_add_handler(server_, nullptr, handle, this, nullptr);
 }
 
 Server::~Server()
 {
-    if (timer_)
-        g_source_remove(timer_);
-    soup_server_disconnect(server_);
-    for (auto &request : requests_)
-        g_object_unref(request.message);
-    g_object_unref(server_);
-    g_clear_object(&viewer_);
+    stop();
 }
 
-void Server::listen(const std::string &bind, const std::string &viewer, guint16 port)
+void Server::stop()
 {
-    auto *address = g_inet_address_new_from_string(bind.c_str());
-    viewer_ = g_inet_address_new_from_string(viewer.c_str());
-    auto valid = [](GInetAddress *ip) {
-        return ip && g_inet_address_get_family(ip) == G_SOCKET_FAMILY_IPV4
-            && !g_inet_address_get_is_any(ip) && !g_inet_address_get_is_multicast(ip);
-    };
-    if (!valid(address) || !valid(viewer_)) {
-        g_clear_object(&address);
-        throw std::runtime_error("Enter a single IPv4 address for the host and viewer.");
-    }
-    auto listen_on = [&](guint16 listen_port, SoupServerListenOptions flags) {
-        auto *socket_address = g_inet_socket_address_new(address, listen_port);
-        GError *error = nullptr;
-        const bool listening = soup_server_listen(server_, socket_address, flags, &error);
-        g_object_unref(socket_address);
-        if (!listening) {
-            std::string reason = error ? error->message : "unknown listener error";
-            g_clear_error(&error);
-            throw std::runtime_error("Cannot listen on " + bind + ": " + reason);
-        }
-    };
+    stopping_ = true;
+    video_.wake();
+    if (audio_)
+        audio_->wake();
+    for (auto &server : servers_)
+        server->stop();
+    for (auto &thread : threads_)
+        thread.join();
+    threads_.clear();
+}
 
-    try {
-        if (!tls_certificate_.empty()) {
-            if (port == 65535)
-                throw std::runtime_error("HTTPS needs the next port for native viewers; choose a port below 65535.");
-            GError *error = nullptr;
-            auto *certificate = g_tls_certificate_new_from_files(
-                tls_certificate_.c_str(), tls_private_key_.c_str(), &error);
-            if (!certificate) {
-                std::string reason = error ? error->message : "invalid TLS certificate or private key";
-                g_clear_error(&error);
-                throw std::runtime_error("Cannot load the TLS certificate: " + reason);
+void Server::configure(httplib::Server &server)
+{
+    server.new_task_queue = [] { return new httplib::ThreadPool(16); };
+    server.set_payload_max_length(2048);
+    server.set_keep_alive_timeout(5);
+    server.set_default_headers({
+        {"Cache-Control", "no-store"},
+        {"X-Content-Type-Options", "nosniff"},
+        {"Referrer-Policy", "no-referrer"},
+        {"Content-Security-Policy",
+         "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+         "img-src blob:; connect-src 'self'; frame-ancestors 'none'"},
+    });
+
+    server.set_pre_routing_handler([this](const httplib::Request &request, httplib::Response &response) {
+        if (!allowed(request)) {
+            error_response(response, 403, "This address is not the configured viewer IP.");
+            return httplib::Server::HandlerResponse::Handled;
+        }
+        if (request.method == "POST" && input_) {
+            const auto origin = request.get_header_value("Origin");
+            const bool known_origin = origin == origin_ || origin == native_origin_;
+            if (!known_origin || !token_matches(request.get_header_value("X-CableScreen-Input"), token_)) {
+                error_response(response, 403, "Input request denied.");
+                return httplib::Server::HandlerResponse::Handled;
             }
-            soup_server_set_tls_certificate(server_, certificate);
-            g_object_unref(certificate);
-            listen_on(port, SOUP_SERVER_LISTEN_HTTPS);
-            listen_on(port == 0 ? 0 : static_cast<guint16>(port + 1), SoupServerListenOptions(0));
-        } else {
-            listen_on(port, SoupServerListenOptions(0));
         }
-    } catch (...) {
-        g_object_unref(address);
-        throw;
-    }
-    g_object_unref(address);
+        return httplib::Server::HandlerResponse::Unhandled;
+    });
 
-    auto *uris = soup_server_get_uris(server_);
-    guint16 http_port = 0;
-    guint16 https_port = 0;
-    for (auto *entry = uris; entry; entry = entry->next) {
-        auto *uri = static_cast<GUri *>(entry->data);
-        const auto scheme = std::string_view(g_uri_get_scheme(uri));
-        const auto uri_port = g_uri_get_port(uri);
-        const auto actual_port = static_cast<guint16>(uri_port < 0
-            ? (scheme == "https" ? 443 : 80) : uri_port);
-        if (scheme == "https")
-            https_port = actual_port;
-        else if (scheme == "http")
-            http_port = actual_port;
+    server.Get("/", [this](const httplib::Request &, httplib::Response &response) {
+        response.set_content(page_, "text/html; charset=utf-8");
+    });
+    server.Get("/frame", [this](const httplib::Request &request, httplib::Response &response) {
+        stream(video_, request, response);
+    });
+    if (audio_) {
+        server.Get("/audio", [this](const httplib::Request &request, httplib::Response &response) {
+            stream(*audio_, request, response);
+        });
     }
-    g_slist_free_full(uris, reinterpret_cast<GDestroyNotify>(g_uri_unref));
+    if (input_) {
+        server.Get("/input-token", [this](const httplib::Request &, httplib::Response &response) {
+            response.set_content(token_, "text/plain");
+        });
+        server.Post("/input", [this](const httplib::Request &request, httplib::Response &response) {
+            if (request.body.empty() || !input_(request.body.data(), request.body.size()))
+                error_response(response, 400, "Invalid input event or unavailable desktop.");
+            else
+                response.status = 204;
+        });
+    }
+    server.set_error_handler([](const httplib::Request &, httplib::Response &response) {
+        if (response.body.empty() && response.status == 404)
+            error_response(response, 404, "Not found");
+    });
+}
 
-    auto format_host = [&](guint16 actual_port, guint16 default_port) {
-        return bind + (actual_port == default_port ? "" : ":" + std::to_string(actual_port));
+bool Server::allowed(const httplib::Request &request) const
+{
+    std::uint32_t remote = 0;
+    if (!parse_ipv4(request.remote_addr, remote) || remote != viewer_)
+        return false;
+    const auto host = request.get_header_value("Host");
+    return host == host_ || host == native_host_;
+}
+
+void Server::stream(Frames &frames, const httplib::Request &request, httplib::Response &response)
+{
+    std::uint64_t after = 0;
+    if (request.has_param("after")) {
+        const auto value = request.get_param_value("after");
+        const auto parsed = std::from_chars(value.data(), value.data() + value.size(), after);
+        if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size()) {
+            error_response(response, 400, "Invalid sequence");
+            return;
+        }
+    }
+    const auto frame = frames.wait(after, std::chrono::steady_clock::now() + poll_timeout, stopping_);
+    if (!frame.error.empty()) {
+        error_response(response, 503, frame.error);
+    } else if (frame.sequence > after && frame.data) {
+        response.status = 200;
+        response.set_header("X-Frame-Sequence", std::to_string(frame.sequence));
+        if (!frame.format.empty())
+            response.set_header("X-Audio-Format", frame.format);
+        auto data = frame.data;
+        response.set_content_provider(data->size(),
+            frame.format.empty() ? "image/jpeg" : "application/octet-stream",
+            [data](size_t offset, size_t length, httplib::DataSink &sink) {
+                return sink.write(data->data() + offset, length);
+            });
+    } else {
+        response.status = 204;
+    }
+}
+
+std::uint16_t Server::start(httplib::Server &server, const std::string &bind, std::uint16_t port)
+{
+    int actual = port;
+    if (port == 0)
+        actual = server.bind_to_any_port(bind);
+    else if (!server.bind_to_port(bind, port))
+        actual = -1;
+    if (actual <= 0)
+        throw std::runtime_error("Cannot listen on " + bind + ":" + std::to_string(port)
+            + ". The port may already be in use.");
+    threads_.emplace_back([&server] { server.listen_after_bind(); });
+    server.wait_until_ready();
+    return static_cast<std::uint16_t>(actual);
+}
+
+void Server::listen(const std::string &bind, const std::string &viewer, std::uint16_t port)
+{
+    auto valid = [](std::uint32_t ip) { return ip != 0 && (ip >> 28) != 14; };
+    std::uint32_t host = 0;
+    if (!parse_ipv4(bind, host) || !parse_ipv4(viewer, viewer_) || !valid(host) || !valid(viewer_))
+        throw std::runtime_error("Enter a single IPv4 address for the host and viewer.");
+
+    auto format_host = [&](std::uint16_t actual, std::uint16_t standard) {
+        return bind + (actual == standard ? "" : ":" + std::to_string(actual));
     };
-    if (https_port) {
+    if (!tls_certificate_.empty()) {
+#ifdef CPPHTTPLIB_OPENSSL_SUPPORT
+        if (port == 65535)
+            throw std::runtime_error("HTTPS needs the next port for native viewers; choose a port below 65535.");
+        auto secure = std::make_unique<httplib::SSLServer>(tls_certificate_.c_str(), tls_private_key_.c_str());
+        if (!secure->is_valid())
+            throw std::runtime_error("Cannot load the TLS certificate or private key.");
+        servers_.push_back(std::move(secure));
+        servers_.push_back(std::make_unique<httplib::Server>());
+        for (auto &server : servers_)
+            configure(*server);
+        const auto https_port = start(*servers_[0], bind, port);
+        const auto http_port = start(*servers_[1], bind, port == 0 ? 0 : static_cast<std::uint16_t>(port + 1));
         port_ = https_port;
         host_ = format_host(https_port, 443);
         native_host_ = format_host(http_port, 80);
         origin_ = "https://" + host_;
         native_origin_ = "http://" + native_host_;
-        origins_ = {origin_, native_origin_};
-    } else {
-        port_ = http_port;
-        host_ = format_host(http_port, 80);
-        native_host_ = host_;
-        origin_ = "http://" + host_;
-        native_origin_ = origin_;
-        origins_ = {origin_};
-    }
-}
-
-bool Server::allowed(SoupServerMessage *message) const
-{
-    auto *remote = soup_server_message_get_remote_address(message);
-    auto *headers = soup_server_message_get_request_headers(message);
-    return G_IS_INET_SOCKET_ADDRESS(remote)
-        && g_inet_address_equal(g_inet_socket_address_get_address(G_INET_SOCKET_ADDRESS(remote)), viewer_)
-        && (equals(soup_message_headers_get_one(headers, "Host"), host_)
-            || equals(soup_message_headers_get_one(headers, "Host"), native_host_));
-}
-
-void Server::early(SoupServer *, SoupServerMessage *message, const char *, GHashTable *, gpointer data)
-{
-    auto &self = *static_cast<Server *>(data);
-    auto *headers = soup_server_message_get_request_headers(message);
-    if (!self.allowed(message)) {
-        error_response(message, 403, "This address is not the configured viewer IP.");
         return;
+#else
+        throw std::runtime_error("This build of CableScreen does not include HTTPS support.");
+#endif
     }
-    auto encoding = soup_message_headers_get_encoding(headers);
-    if (encoding == SOUP_ENCODING_CHUNKED || soup_message_headers_get_content_length(headers) > 2048) {
-        error_response(message, 413, "Request body is too large.");
-        return;
-    }
-    if (g_str_equal(soup_server_message_get_method(message), "POST") && self.input_) {
-        const auto origin = soup_message_headers_get_one(headers, "Origin");
-        if (std::find(self.origins_.begin(), self.origins_.end(), origin ? origin : "") == self.origins_.end()
-            || !token_matches(soup_message_headers_get_one(headers, "X-CableScreen-Input"), self.token_))
-            error_response(message, 403, "Input request denied.");
-    }
-}
-
-void Server::handle(SoupServer *, SoupServerMessage *message, const char *path, GHashTable *query, gpointer data)
-{
-    auto &self = *static_cast<Server *>(data);
-    std::string_view method = soup_server_message_get_method(message);
-    std::string_view route = path;
-    if (method == "POST" && route == "/input" && self.input_) {
-        auto *body = soup_server_message_get_request_body(message);
-        if (body->length <= 0 || !self.input_(body->data, body->length))
-            error_response(message, 400, "Invalid input event or unavailable desktop.");
-        else
-            response(message, 204);
-        return;
-    }
-    if (method == "GET" && route == "/") {
-        response(message, 200, "text/html; charset=utf-8", self.page_.data(), self.page_.size());
-        return;
-    }
-    if (method == "GET" && route == "/input-token" && self.input_) {
-        response(message, 200, "text/plain", self.token_.data(), self.token_.size());
-        return;
-    }
-
-    Frames *frames = route == "/frame" ? &self.video_ : route == "/audio" ? self.audio_ : nullptr;
-    if (method != "GET" || !frames) {
-        error_response(message, 404, "Not found");
-        return;
-    }
-    guint64 after = 0;
-    if (auto *param = query ? static_cast<const char *>(g_hash_table_lookup(query, "after")) : nullptr) {
-        auto end = param + std::strlen(param);
-        auto parsed = std::from_chars(param, end, after);
-        if (parsed.ec != std::errc{} || parsed.ptr != end) {
-            error_response(message, 400, "Invalid sequence");
-            return;
-        }
-    }
-
-    auto now = g_get_monotonic_time();
-    Request request{message, frames, after, now + 3 * G_TIME_SPAN_SECOND};
-    if (self.send_frame(request, now))
-        return;
-    if (self.requests_.size() >= 32) {
-        error_response(message, 503, "Too many pending requests.");
-        return;
-    }
-    soup_server_message_pause(message);
-    g_object_ref(message);
-    self.requests_.push_back(request);
-    if (!self.timer_)
-        self.timer_ = g_timeout_add(8, tick, &self);
-}
-
-bool Server::send_frame(const Request &request, gint64 now)
-{
-    auto frame = request.frames->read();
-    if (!frame.error.empty()) {
-        error_response(request.message, 503, frame.error);
-    } else if (frame.sequence > request.after && frame.data) {
-        response(request.message, 200);
-        auto *headers = soup_server_message_get_response_headers(request.message);
-        auto sequence = std::to_string(frame.sequence);
-        soup_message_headers_replace(headers, "X-Frame-Sequence", sequence.c_str());
-        soup_message_headers_replace(headers, "Content-Type",
-            frame.format.empty() ? "image/jpeg" : "application/octet-stream");
-        if (!frame.format.empty())
-            soup_message_headers_replace(headers, "X-Audio-Format", frame.format.c_str());
-        soup_message_body_append_bytes(soup_server_message_get_response_body(request.message), frame.data.get());
-    } else if (now >= request.deadline) {
-        response(request.message, 204);
-    } else {
-        return false;
-    }
-    return true;
-}
-
-gboolean Server::tick(gpointer data)
-{
-    auto &self = *static_cast<Server *>(data);
-    auto now = g_get_monotonic_time();
-    std::erase_if(self.requests_, [&](const Request &request) {
-        auto *socket = soup_server_message_get_socket(request.message);
-        if (socket && !g_socket_is_closed(socket)) {
-            if (!self.send_frame(request, now))
-                return false;
-            soup_server_message_unpause(request.message);
-        }
-        g_object_unref(request.message);
-        return true;
-    });
-    if (!self.requests_.empty())
-        return G_SOURCE_CONTINUE;
-    self.timer_ = 0;
-    return G_SOURCE_REMOVE;
+    servers_.push_back(std::make_unique<httplib::Server>());
+    configure(*servers_[0]);
+    port_ = start(*servers_[0], bind, port);
+    host_ = format_host(port_, 80);
+    native_host_ = host_;
+    origin_ = "http://" + host_;
+    native_origin_ = origin_;
 }

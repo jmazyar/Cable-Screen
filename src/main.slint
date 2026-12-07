@@ -1,27 +1,186 @@
 import { Button, CheckBox, ComboBox, LineEdit, Palette, ScrollView } from "std-widgets.slint";
 
+global Theme {
+    out property <color> window: #eef2f7;
+    out property <color> card: #ffffff;
+    out property <color> border: #dfe5ee;
+    out property <color> text: #1e293b;
+    out property <color> muted: #64748b;
+    out property <color> accent: #2563eb;
+    out property <color> accent-soft: #e8f0fe;
+    out property <length> label-width: 168px;
+}
+
+// Text field with a drop-down list of suggestions; the user can type freely or pick an entry.
+component EditableComboBox {
+    in property <[string]> model;
+    in-out property <string> text;
+    in property <string> placeholder-text;
+    in property <bool> enabled: true;
+    callback selected(string);
+
+    HorizontalLayout {
+        spacing: 6px;
+        LineEdit {
+            text <=> root.text;
+            placeholder-text: root.placeholder-text;
+            enabled: root.enabled;
+            horizontal-stretch: 1;
+        }
+        arrow := Rectangle {
+            property <bool> active: root.enabled && root.model.length > 0;
+            width: 34px;
+            border-radius: 5px;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: !self.active ? #f4f6f9 : touch.pressed ? #dbe4f0 : touch.has-hover ? #eef3fa : #ffffff;
+            touch := TouchArea {
+                enabled: arrow.active;
+                mouse-cursor: pointer;
+                clicked => { popup.show(); }
+            }
+            Path {
+                width: 10px;
+                height: 6px;
+                commands: "M 0 0 L 5 6 L 10 0";
+                viewbox-width: 10;
+                viewbox-height: 6;
+                stroke: arrow.active ? #34495e : #a8b3c2;
+                stroke-width: 1.5px;
+            }
+        }
+    }
+
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 2px;
+        width: root.width;
+        height: root.model.length * 30px + 10px;
+        Rectangle {
+            background: #ffffff;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: Theme.border;
+            drop-shadow-blur: 8px;
+            drop-shadow-color: #0000002a;
+            VerticalLayout {
+                padding: 5px;
+                for item in root.model : Rectangle {
+                    height: 30px;
+                    border-radius: 4px;
+                    background: item-touch.has-hover ? Theme.accent-soft : transparent;
+                    item-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.text = item;
+                            root.selected(item);
+                        }
+                    }
+                    Text {
+                        x: 10px;
+                        height: parent.height;
+                        text: item;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Section inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    background: Theme.card;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.border;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: root.title;
+                font-size: 15px;
+                font-weight: 600;
+                color: Theme.text;
+            }
+            if root.subtitle != "" : Text {
+                text: root.subtitle;
+                font-size: 12px;
+                color: Theme.muted;
+                wrap: word-wrap;
+            }
+        }
+        @children
+    }
+}
+
+component FieldRow inherits HorizontalLayout {
+    in property <string> label;
+    spacing: 12px;
+    Text {
+        text: root.label;
+        width: Theme.label-width;
+        vertical-alignment: center;
+        color: Theme.text;
+    }
+}
+
+component StatusPill inherits Rectangle {
+    in property <bool> active;
+    height: 26px;
+    border-radius: 13px;
+    background: root.active ? #22c55e33 : #ffffff1f;
+    border-width: 1px;
+    border-color: root.active ? #4ade8099 : #ffffff33;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 7px;
+        alignment: center;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.active ? #4ade80 : #cbd5e1;
+            }
+        }
+        Text {
+            text: root.active ? "Streaming" : "Ready";
+            color: #ffffff;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
 export component MainWindow inherits Window {
     title: "CableScreen";
+    icon: @image-url("../assets/cablescreen.png");
     preferred-width: 720px;
-    preferred-height: 640px;
-    min-width: 560px;
-    max-width: 960px;
-    min-height: 500px;
-    max-height: 900px;
-    background: #f3f6fb;
+    preferred-height: 760px;
+    min-width: 600px;
+    max-width: 1000px;
+    min-height: 520px;
+    background: Theme.window;
 
     in property <bool> tray-available: false;
     in-out property <bool> running: false;
-    in-out property <bool> audio-enabled: false;
+    // 0 = audio stays on the host PC, 1 = audio is streamed to the viewer PC.
+    in-out property <int> audio-output: 1;
     in-out property <bool> input-enabled: false;
     in-out property <int> adapter-index: 0;
-    in-out property <int> audio-device-index: 0;
     in-out property <int> mode-index: 0;
     in-out property <int> monitor-index: 0;
     in-out property <int> resolution-index: 0;
     in-out property <int> video-profile: 1;
     in-out property <[string]> adapter-items: [];
-    in-out property <[string]> audio-device-items: [];
     in-out property <[string]> mode-items: [];
     in-out property <[string]> monitor-items: [];
     in property <[string]> viewer-candidates: [];
@@ -46,228 +205,240 @@ export component MainWindow inherits Window {
 
     VerticalLayout {
         padding: 18px;
-        spacing: 12px;
+        spacing: 14px;
 
+        // Header with the app identity and live status.
         Rectangle {
-            background: #193b67;
+            background: @linear-gradient(110deg, #15305a 0%, #1d4e8f 100%);
             border-radius: 12px;
-            min-height: 88px;
+            drop-shadow-blur: 10px;
+            drop-shadow-offset-y: 2px;
+            drop-shadow-color: #15305a40;
             HorizontalLayout {
                 padding: 16px;
                 spacing: 14px;
                 Image {
                     source: @image-url("../assets/cablescreen.png");
-                    width: 56px;
-                    height: 56px;
+                    width: 52px;
+                    height: 52px;
                     image-fit: contain;
                 }
                 VerticalLayout {
                     alignment: center;
-                    spacing: 4px;
+                    spacing: 3px;
+                    horizontal-stretch: 1;
                     Text {
                         text: "CableScreen";
                         color: #ffffff;
-                        font-size: 24px;
+                        font-size: 22px;
                         font-weight: 700;
                     }
                     Text {
                         text: root.status-text;
-                        color: #d7e5f7;
+                        color: #d3e2f6;
                         wrap: word-wrap;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    StatusPill {
+                        active: root.running;
+                        horizontal-stretch: 0;
                     }
                 }
             }
         }
 
+        // Main actions stay visible above the scrolling settings.
+        HorizontalLayout {
+            spacing: 8px;
+            Button {
+                text: "Start streaming";
+                primary: true;
+                enabled: !root.running;
+                clicked => { root.start-requested(); }
+            }
+            Button {
+                text: "Stop";
+                enabled: root.running;
+                clicked => { root.stop-requested(); }
+            }
+            Button {
+                text: "Refresh adapters and displays";
+                enabled: !root.running;
+                clicked => { root.refresh-requested(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if root.tray-available : Button {
+                text: "Minimize to tray";
+                clicked => { root.minimize-to-tray-requested(); }
+            }
+        }
+
         ScrollView {
             VerticalLayout {
+                alignment: start;
                 spacing: 12px;
 
-                Rectangle {
-                    background: #ffffff;
-                    border-radius: 10px;
-                    VerticalLayout {
-                        padding: 16px;
-                        spacing: 10px;
-
-                        HorizontalLayout {
-                            alignment: center;
-                            Text { text: "Host network adapter"; width: 180px; }
-                            ComboBox {
-                                model: root.adapter-items;
-                                current-index <=> root.adapter-index;
-                                enabled: !root.running;
-                                horizontal-stretch: 1;
-                                selected => { root.adapter-selection-changed(); }
-                            }
-                        }
-                        HorizontalLayout {
-                            alignment: center;
-                            Text { text: "Viewer IPv4 address"; width: 180px; }
-                            LineEdit {
-                                text <=> root.viewer-ip;
-                                placeholder-text: "Address of the device running the browser";
-                                enabled: !root.running;
-                                horizontal-stretch: 1;
-                            }
-                            if root.viewer-candidates.length > 0 : ComboBox {
-                                model: root.viewer-candidates;
-                                enabled: !root.running;
-                                min-width: 154px;
-                                selected(value) => { root.viewer-selected(value); }
-                            }
-                        }
-                        HorizontalLayout {
-                            alignment: center;
-                            Text { text: "Display mode"; width: 180px; }
-                            ComboBox {
-                                model: root.mode-items;
-                                current-index <=> root.mode-index;
-                                enabled: !root.running;
-                                horizontal-stretch: 1;
-                            }
-                        }
-                        HorizontalLayout {
-                            alignment: center;
-                            Text { text: "HTTPS certificate (PEM)"; width: 180px; }
-                            LineEdit {
-                                text <=> root.tls-certificate-path;
-                                placeholder-text: "Optional; certificate must be trusted by viewer devices";
-                                enabled: !root.running;
-                                horizontal-stretch: 1;
-                            }
-                        }
-                        HorizontalLayout {
-                            alignment: center;
-                            Text { text: "HTTPS private key (PEM)"; width: 180px; }
-                            LineEdit {
-                                text <=> root.tls-private-key-path;
-                                placeholder-text: "Required with a certificate";
-                                enabled: !root.running;
-                                horizontal-stretch: 1;
-                            }
-                        }
-                        HorizontalLayout {
-                            alignment: center;
-                            Text { text: "Display"; width: 180px; }
-                            ComboBox {
-                                model: root.monitor-items;
-                                current-index <=> root.monitor-index;
-                                enabled: !root.running;
-                                horizontal-stretch: 1;
-                            }
-                        }
-                        HorizontalLayout {
-                            alignment: center;
-                            Text { text: "Maximum resolution"; width: 180px; }
-                            ComboBox {
-                                model: ["2560 × 1600", "1920 × 1200", "1280 × 800"];
-                                current-index <=> root.resolution-index;
-                                enabled: !root.running;
-                                horizontal-stretch: 1;
-                            }
-                        }
-                        HorizontalLayout {
-                            alignment: center;
-                            Text { text: "Video quality"; width: 180px; }
-                            ComboBox {
-                                model: ["Low bandwidth · 20 FPS", "Balanced · 30 FPS", "Sharp text · 30 FPS"];
-                                current-index <=> root.video-profile;
-                                enabled: !root.running;
-                                horizontal-stretch: 1;
-                            }
-                        }
-                    }
-                }
-
-                HorizontalLayout {
-                    spacing: 16px;
-                    CheckBox {
-                        text: "Windows audio";
-                        checked <=> root.audio-enabled;
-                        enabled: !root.running;
-                    }
-                    CheckBox {
-                        text: "Allow remote keyboard and mouse";
-                        checked <=> root.input-enabled;
-                        enabled: !root.running;
-                    }
-                }
-                HorizontalLayout {
-                    alignment: center;
-                    Text { text: "Host playback device"; width: 180px; }
-                    ComboBox {
-                        model: root.audio-device-items;
-                        current-index <=> root.audio-device-index;
-                        enabled: !root.running && root.audio-enabled;
-                        horizontal-stretch: 1;
-                    }
-                }
-
-                HorizontalLayout {
-                    spacing: 8px;
-                    Button {
-                        text: "Choose signed INF…";
-                        enabled: !root.running;
-                        clicked => { root.install-driver-requested(); }
-                    }
-                    Button {
-                        text: "Remove driver";
-                        enabled: !root.running;
-                        clicked => { root.remove-driver-requested(); }
-                    }
-                    Button {
-                        text: "Get signed driver";
-                        clicked => { root.download-driver-requested(); }
-                    }
-                }
-
-                HorizontalLayout {
-                    spacing: 8px;
-                    Button {
-                        text: "Start";
-                        enabled: !root.running;
-                        clicked => { root.start-requested(); }
-                    }
-                    Button {
-                        text: "Stop";
-                        enabled: root.running;
-                        clicked => { root.stop-requested(); }
-                    }
-                    Button {
-                        text: "Refresh adapters and displays";
-                        enabled: !root.running;
-                        clicked => { root.refresh-requested(); }
-                    }
-                    Button {
-                        text: "Minimize to tray";
-                        visible: root.tray-available;
-                        clicked => { root.minimize-to-tray-requested(); }
-                    }
-                }
-
-                Rectangle {
-                    background: #ffffff;
-                    border-radius: 8px;
-                    VerticalLayout {
-                        padding: 12px;
-                        spacing: 6px;
-                        Text { text: "Viewer URL"; font-weight: 600; }
-                        LineEdit {
+                Section {
+                    title: "Viewer link";
+                    subtitle: !root.running ? "The link appears once streaming starts."
+                        : root.native-url == root.viewer-url ? "Open this link in a browser or in CableScreen Viewer."
+                        : "Open this link in a browser. CableScreen Viewer uses " + root.native-url + " because native viewers connect over HTTP.";
+                    FieldRow {
+                        label: "Viewer URL";
+                        viewer-url-field := LineEdit {
                             text: root.viewer-url;
                             read-only: true;
-                            placeholder-text: "Start streaming to get the browser URL";
+                            placeholder-text: "Start streaming to get the viewer URL";
+                            horizontal-stretch: 1;
                         }
-                        Text { text: "Native viewer URL"; font-weight: 600; }
+                        Button {
+                            text: "Copy";
+                            enabled: root.viewer-url != "";
+                            clicked => {
+                                viewer-url-field.select-all();
+                                viewer-url-field.copy();
+                            }
+                        }
+                    }
+                }
+
+                Section {
+                    title: "Network";
+                    subtitle: "Only the viewer address below can connect to the stream.";
+                    FieldRow {
+                        label: "Host network adapter";
+                        ComboBox {
+                            model: root.adapter-items;
+                            current-index <=> root.adapter-index;
+                            enabled: !root.running;
+                            horizontal-stretch: 1;
+                            selected => { root.adapter-selection-changed(); }
+                        }
+                    }
+                    FieldRow {
+                        label: "Viewer IPv4 address";
+                        EditableComboBox {
+                            model: root.viewer-candidates;
+                            text <=> root.viewer-ip;
+                            placeholder-text: root.viewer-candidates.length > 0
+                                ? "Type an address or pick a discovered viewer"
+                                : "Address of the device running the browser";
+                            enabled: !root.running;
+                            horizontal-stretch: 1;
+                            selected(value) => { root.viewer-selected(value); }
+                        }
+                    }
+                }
+
+                Section {
+                    title: "Display";
+                    FieldRow {
+                        label: "Mode";
+                        ComboBox {
+                            model: root.mode-items;
+                            current-index <=> root.mode-index;
+                            enabled: !root.running;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    FieldRow {
+                        label: "Display";
+                        ComboBox {
+                            model: root.monitor-items;
+                            current-index <=> root.monitor-index;
+                            enabled: !root.running;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    FieldRow {
+                        label: "Maximum resolution";
+                        ComboBox {
+                            model: ["2560 × 1600", "1920 × 1200", "1280 × 800"];
+                            current-index <=> root.resolution-index;
+                            enabled: !root.running;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    FieldRow {
+                        label: "Video quality";
+                        ComboBox {
+                            model: ["Low bandwidth · 20 FPS", "Balanced · 30 FPS", "Sharp text · 30 FPS"];
+                            current-index <=> root.video-profile;
+                            enabled: !root.running;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+
+                Section {
+                    title: "Audio and input";
+                    FieldRow {
+                        label: "Play audio on";
+                        ComboBox {
+                            model: ["Host PC", "Viewer PC"];
+                            current-index <=> root.audio-output;
+                            enabled: !root.running;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    FieldRow {
+                        label: "Remote control";
+                        HorizontalLayout {
+                            alignment: start;
+                            CheckBox {
+                                text: "Allow remote keyboard and mouse";
+                                checked <=> root.input-enabled;
+                                enabled: !root.running;
+                            }
+                        }
+                    }
+                }
+
+                Section {
+                    title: "HTTPS (optional)";
+                    subtitle: "The certificate must be trusted on viewer devices and include the host IP in its subject alternative names.";
+                    FieldRow {
+                        label: "Certificate (PEM)";
                         LineEdit {
-                            text: root.native-url;
-                            read-only: true;
-                            placeholder-text: "Same as browser URL unless HTTPS is enabled";
+                            text <=> root.tls-certificate-path;
+                            placeholder-text: "Path to a certificate trusted by viewer devices";
+                            enabled: !root.running;
+                            horizontal-stretch: 1;
                         }
-                        Text {
-                            text: "The HTTPS certificate must be trusted on viewer devices and include the host IP in its subject alternative names.";
-                            color: #52657e;
-                            wrap: word-wrap;
+                    }
+                    FieldRow {
+                        label: "Private key (PEM)";
+                        LineEdit {
+                            text <=> root.tls-private-key-path;
+                            placeholder-text: "Required with a certificate";
+                            enabled: !root.running;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+
+                Section {
+                    title: "Virtual display driver";
+                    subtitle: "Needed only for Extend with CableScreen driver. Existing display works with any driver that adds a monitor.";
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 8px;
+                        Button {
+                            text: "Choose signed INF…";
+                            enabled: !root.running;
+                            clicked => { root.install-driver-requested(); }
+                        }
+                        Button {
+                            text: "Remove driver";
+                            enabled: !root.running;
+                            clicked => { root.remove-driver-requested(); }
+                        }
+                        Button {
+                            text: "Get signed driver";
+                            clicked => { root.download-driver-requested(); }
                         }
                     }
                 }

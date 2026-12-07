@@ -1,40 +1,47 @@
 #include <windows.h>
-#include <glib.h>
-#include <gio/gio.h>
+#include <wincrypt.h>
 #include <audioclient.h>
-#include <functiondiscoverykeys_devpkey.h>
 #include <mmdeviceapi.h>
-#include <propsys.h>
 #include <shellapi.h>
 #include <nlohmann/json.hpp>
 
 #include "desktop.hpp"
+#include "resources.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cmath>
 #include <cwctype>
-#include <future>
 #include <mutex>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
 
 namespace {
-std::string utf8(const wchar_t *text)
+bool valid_utf8(const std::string &text)
 {
-    auto *converted = g_utf16_to_utf8(reinterpret_cast<const gunichar2 *>(text), -1, nullptr, nullptr, nullptr);
-    std::string result = converted ? converted : "";
-    g_free(converted);
-    return result;
+    return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), int(text.size()), nullptr, 0) > 0;
 }
 
-std::wstring wide(const std::string &text)
+size_t code_points(std::string_view text)
 {
-    auto *converted = g_utf8_to_utf16(text.c_str(), -1, nullptr, nullptr, nullptr);
-    std::wstring result = converted ? reinterpret_cast<wchar_t *>(converted) : L"";
-    g_free(converted);
+    return size_t(std::count_if(text.begin(), text.end(),
+        [](char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; }));
+}
+
+std::wstring base64(const void *data, size_t size)
+{
+    DWORD length = 0;
+    const auto *bytes = static_cast<const BYTE *>(data);
+    const DWORD flags = CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF;
+    if (!CryptBinaryToStringW(bytes, DWORD(size), flags, nullptr, &length))
+        throw std::runtime_error("Cannot encode the driver management command.");
+    std::wstring result(length, L'\0');
+    if (!CryptBinaryToStringW(bytes, DWORD(size), flags, result.data(), &length))
+        throw std::runtime_error("Cannot encode the driver management command.");
+    result.resize(length);
     return result;
 }
 
@@ -126,11 +133,11 @@ struct CaptureDc {
         if (screen)
             ReleaseDC(nullptr, screen);
     }
-    void initialize(const MonitorInfo &display) {
+    void initialize(int width, int height) {
         BITMAPINFO info{};
         info.bmiHeader.biSize = sizeof(info.bmiHeader);
-        info.bmiHeader.biWidth = display.width;
-        info.bmiHeader.biHeight = -display.height;
+        info.bmiHeader.biWidth = width;
+        info.bmiHeader.biHeight = -height;
         info.bmiHeader.biPlanes = 1;
         info.bmiHeader.biBitCount = 32;
         info.bmiHeader.biCompression = BI_RGB;
@@ -159,8 +166,8 @@ void check(HRESULT result, const char *description)
         throw std::runtime_error(description);
 }
 
-void capture_audio(const std::atomic<bool> &running, const AudioFrame &publish,
-                   const std::string &device_id)
+// Captures what the host's default playback device plays (WASAPI loopback).
+void capture_audio(const std::atomic<bool> &running, const AudioFrame &publish)
 {
     using namespace std::chrono;
     ComApartment apartment;
@@ -171,14 +178,8 @@ void capture_audio(const std::atomic<bool> &running, const AudioFrame &publish,
     ComPointer<IAudioCaptureClient> capture;
     check(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
         __uuidof(IMMDeviceEnumerator), enumerator.out()), "Cannot enumerate Windows audio devices.");
-    if (device_id.empty()) {
-        check(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device.value),
-            "The Windows default playback device is unavailable.");
-    } else {
-        const auto id = wide(device_id);
-        check(enumerator->GetDevice(id.c_str(), &device.value),
-            "The selected Windows playback device is unavailable.");
-    }
+    check(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device.value),
+        "The Windows default playback device is unavailable.");
     check(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, client.out()),
         "Cannot open the Windows playback endpoint.");
 
@@ -196,7 +197,7 @@ void capture_audio(const std::atomic<bool> &running, const AudioFrame &publish,
     check(client->Start(), "Cannot start the Windows audio stream.");
 
     constexpr size_t packet_size = 48000 * 2 * 2 / 20;
-    std::vector<guint8> pending;
+    std::vector<unsigned char> pending;
     while (running) {
         UINT32 frames = 0;
         check(capture->GetNextPacketSize(&frames), "Windows audio capture stopped.");
@@ -214,7 +215,8 @@ void capture_audio(const std::atomic<bool> &running, const AudioFrame &publish,
         }
         size_t used = pending.size() / packet_size * packet_size;
         if (used) {
-            publish(g_bytes_new(pending.data() + used - packet_size, packet_size), "48000,2");
+            publish(std::string(reinterpret_cast<const char *>(pending.data() + used - packet_size), packet_size),
+                "48000,2");
             pending.erase(pending.begin(), pending.begin() + used);
         }
         std::this_thread::sleep_for(milliseconds(10));
@@ -256,7 +258,7 @@ bool boolean(JsonObject *object, const char *name)
 bool key(JsonObject *event)
 {
     auto *text = string_member(event, "key");
-    if (!text || !*text || !g_utf8_validate(text, -1, nullptr))
+    if (!text || !*text || !valid_utf8(text))
         return false;
     const std::pair<std::string_view, WORD> special[] = {
         {"ArrowLeft", VK_LEFT}, {"ArrowUp", VK_UP}, {"ArrowRight", VK_RIGHT}, {"ArrowDown", VK_DOWN},
@@ -277,7 +279,7 @@ bool key(JsonObject *event)
     auto ctrl = boolean(event, "ctrl");
     auto alt = boolean(event, "alt");
     auto shift = boolean(event, "shift");
-    if (!vk && g_utf8_strlen(text, -1) != 1)
+    if (!vk && code_points(text) != 1)
         return true;
     if (!vk && (ctrl || alt)) {
         auto mapped = VkKeyScanW(unicode.front());
@@ -355,10 +357,21 @@ bool pointer(JsonObject *event, std::string_view type, const MonitorInfo &monito
 class DirectPointer {
 public:
     explicit DirectPointer(POINTER_INPUT_TYPE type) : type_(type) {}
-    ~DirectPointer() { reset(); }
+    ~DirectPointer()
+    {
+        {
+            std::lock_guard lock(mutex_);
+            quit_ = true;
+        }
+        changed_.notify_all();
+        if (watchdog_.joinable())
+            watchdog_.join();
+        reset();
+    }
 
     bool inject(JsonObject *event, const MonitorInfo &monitor)
     {
+        std::lock_guard lock(mutex_);
         const auto *phase_text = string_member(event, "phase");
         const std::string_view phase = phase_text ? phase_text : "";
         const auto x = number(event, "x", 0, 1), y = number(event, "y", 0, 1);
@@ -372,6 +385,8 @@ public:
         if (phase == "down") {
             reset();
             device_ = CreateSyntheticPointerDevice(type_, 1, POINTER_FEEDBACK_NONE);
+            if (!watchdog_.joinable())
+                watchdog_ = std::thread([this] { watch(); });
         }
         if (!device_)
             return phase == "cancel" || phase == "up";
@@ -399,28 +414,32 @@ public:
             packet.touchInfo.pressure = std::lround(*pressure * 1024);
         }
         const bool injected = InjectSyntheticPointerInput(device_, &packet, 1);
-        if (finished || !injected)
+        if (finished || !injected) {
             reset();
-        else {
-            if (timeout_)
-                g_source_remove(timeout_);
-            timeout_ = g_timeout_add_seconds(4, [](gpointer data) -> gboolean {
-                auto &self = *static_cast<DirectPointer *>(data);
-                self.timeout_ = 0;
-                self.reset();
-                return G_SOURCE_REMOVE;
-            }, this);
+        } else {
+            // Lift the contact if the viewer stops sending events mid-gesture.
+            expiry_ = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+            changed_.notify_all();
         }
         return injected;
     }
 
 private:
+    void watch()
+    {
+        std::unique_lock lock(mutex_);
+        while (!quit_) {
+            if (device_ && std::chrono::steady_clock::now() >= expiry_)
+                reset();
+            if (device_)
+                changed_.wait_until(lock, expiry_);
+            else
+                changed_.wait(lock);
+        }
+    }
+
     void reset()
     {
-        if (timeout_) {
-            g_source_remove(timeout_);
-            timeout_ = 0;
-        }
         if (device_)
             DestroySyntheticPointerDevice(device_);
         device_ = nullptr;
@@ -428,7 +447,11 @@ private:
 
     POINTER_INPUT_TYPE type_;
     HSYNTHETICPOINTERDEVICE device_ = nullptr;
-    guint timeout_ = 0;
+    std::chrono::steady_clock::time_point expiry_;
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    bool quit_ = false;
+    std::thread watchdog_;
 };
 
 class WindowsDesktop final : public Desktop {
@@ -453,10 +476,9 @@ public:
             }
         });
         if (options.audio) {
-            audio_ = std::thread([this, audio = std::move(audio), error = std::move(audio_error),
-                                  device_id = options.audio_device_id] {
+            audio_ = std::thread([this, audio = std::move(audio), error = std::move(audio_error)] {
                 try {
-                    capture_audio(running_, audio, device_id);
+                    capture_audio(running_, audio);
                 } catch (const std::exception &detail) {
                     error(detail.what());
                 }
@@ -464,7 +486,7 @@ public:
         }
     }
 
-    bool input(const char *body, gsize length) override {
+    bool input(const char *body, std::size_t length) override {
         auto event = JsonObject::parse(body, body + length, nullptr, false);
         if (!event.is_object())
             return false;
@@ -513,15 +535,17 @@ private:
                 throw std::runtime_error("The CableScreen virtual display did not become active.");
         }
         const auto display = *monitor_;
+        int width = 0, height = 0;
+        fit_frame(options, display.width, display.height, width, height);
+        const bool scaled = width != display.width || height != display.height;
         CaptureDc dc;
-        dc.initialize(display);
-        auto image = std::unique_ptr<GdkPixbuf, decltype(&g_object_unref)>(
-            gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8, display.width, display.height),
-            g_object_unref);
-        if (!image)
-            throw std::runtime_error("Cannot allocate the screen capture buffer.");
-        auto *data = gdk_pixbuf_get_pixels(image.get());
-        const auto stride = gdk_pixbuf_get_rowstride(image.get());
+        dc.initialize(width, height);
+        if (scaled) {
+            // GDI scales while copying, so the encoder only ever sees the output size.
+            SetStretchBltMode(dc.memory, HALFTONE);
+            SetBrushOrgEx(dc.memory, 0, 0, nullptr);
+        }
+        const Image image{width, height, size_t(width) * 4, static_cast<const unsigned char *>(dc.pixels)};
         const auto interval = microseconds(1000000 / options.fps);
         unsigned capture_failures = 0;
         auto next_check = steady_clock::now() + seconds(1);
@@ -538,8 +562,12 @@ private:
                     throw std::runtime_error("Windows display layout changed. Restart the stream.");
                 next_check = now + seconds(1);
             }
-            if (!BitBlt(dc.memory, 0, 0, display.width, display.height, dc.screen,
-                        display.x, display.y, SRCCOPY | CAPTUREBLT)) {
+            const bool copied = scaled
+                ? StretchBlt(dc.memory, 0, 0, width, height, dc.screen, display.x, display.y,
+                             display.width, display.height, SRCCOPY | CAPTUREBLT)
+                : BitBlt(dc.memory, 0, 0, width, height, dc.screen, display.x, display.y,
+                         SRCCOPY | CAPTUREBLT);
+            if (!copied) {
                 if (++capture_failures >= 10)
                     throw std::runtime_error("Windows screen capture failed repeatedly.");
                 std::this_thread::sleep_until(now + interval);
@@ -547,17 +575,7 @@ private:
             }
             capture_failures = 0;
             GdiFlush();
-            auto *source = static_cast<const guchar *>(dc.pixels);
-            for (int y = 0; y < display.height; ++y) {
-                auto *out = data + y * stride;
-                auto *in = source + size_t(y) * display.width * 4;
-                for (int x = 0; x < display.width; ++x, in += 4, out += 3) {
-                    out[0] = in[2];
-                    out[1] = in[1];
-                    out[2] = in[0];
-                }
-            }
-            frame(image.get());
+            frame(image);
             std::this_thread::sleep_until(now + interval);
         }
     }
@@ -587,48 +605,6 @@ std::vector<MonitorInfo> displays()
     return result;
 }
 
-std::vector<AudioDevice> audio_devices()
-{
-    std::packaged_task<std::vector<AudioDevice>()> enumerate([] {
-        ComApartment apartment;
-        check(apartment.result, "Cannot initialize Windows audio.");
-        ComPointer<IMMDeviceEnumerator> enumerator;
-        ComPointer<IMMDeviceCollection> collection;
-        check(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
-            __uuidof(IMMDeviceEnumerator), enumerator.out()), "Cannot enumerate Windows audio devices.");
-        check(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &collection.value),
-            "Cannot list Windows playback devices.");
-        UINT count = 0;
-        check(collection->GetCount(&count), "Cannot count Windows playback devices.");
-        std::vector<AudioDevice> result{{"Default playback device", ""}};
-        for (UINT index = 0; index < count; ++index) {
-            ComPointer<IMMDevice> device;
-            check(collection->Item(index, &device.value), "Cannot read a Windows playback device.");
-            LPWSTR raw_id = nullptr;
-            check(device->GetId(&raw_id), "Cannot read a Windows playback device ID.");
-            std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> id(raw_id, CoTaskMemFree);
-            ComPointer<IPropertyStore> properties;
-            check(device->OpenPropertyStore(STGM_READ, &properties.value),
-                "Cannot read Windows playback device properties.");
-            PROPVARIANT value;
-            PropVariantInit(&value);
-            const auto property_result = properties->GetValue(PKEY_Device_FriendlyName, &value);
-            if (FAILED(property_result)) {
-                PropVariantClear(&value);
-                check(property_result, "Cannot read a Windows playback device name.");
-            }
-            const auto name = value.vt == VT_LPWSTR && value.pwszVal
-                ? utf8(value.pwszVal) : utf8(id.get());
-            PropVariantClear(&value);
-            result.push_back({name, utf8(id.get())});
-        }
-        return result;
-    });
-    auto result = enumerate.get_future();
-    std::thread(std::move(enumerate)).join();
-    return result.get();
-}
-
 void initialize_desktop()
 {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -641,14 +617,7 @@ void manage_driver(const std::string &action, const std::string &inf_path)
     if ((action != "Install" && action != "Remove") || (action == "Install" && inf_path.empty())
         || inf_path.find('"') != std::string::npos)
         throw std::runtime_error("Choose Install with a signed INF, or Remove.");
-    auto script = std::unique_ptr<GBytes, decltype(&g_bytes_unref)>(
-        g_resources_lookup_data("/com/cablescreen/driver/Manage-Driver.ps1",
-            G_RESOURCE_LOOKUP_FLAGS_NONE, nullptr), g_bytes_unref);
-    if (!script)
-        throw std::runtime_error("Cannot load CableScreen driver management.");
-    gsize length = 0;
-    auto *source = static_cast<const char *>(g_bytes_get_data(script.get(), &length));
-    auto command = L"& {\n" + wide(std::string(source, length)) + L"\n} -Action " + wide(action);
+    auto command = L"& {\n" + wide(std::string(resources::manage_driver_script)) + L"\n} -Action " + wide(action);
     if (action == "Install") {
         auto path = wide(inf_path);
         std::wstring escaped;
@@ -659,15 +628,13 @@ void manage_driver(const std::string &action, const std::string &inf_path)
         }
         command += L" -InfPath '" + escaped + L"'";
     }
-    auto encoded = std::unique_ptr<gchar, decltype(&g_free)>(
-        g_base64_encode(reinterpret_cast<const guchar *>(command.data()),
-            command.size() * sizeof(wchar_t)), g_free);
+    const auto encoded = base64(command.data(), command.size() * sizeof(wchar_t));
     wchar_t system[MAX_PATH];
     auto size = GetSystemDirectoryW(system, MAX_PATH);
     if (!size || size >= MAX_PATH)
         throw std::runtime_error("Cannot locate Windows PowerShell.");
     std::wstring shell = std::wstring(system) + L"\\WindowsPowerShell\\v1.0\\powershell.exe";
-    auto arguments = L"-NoProfile -EncodedCommand " + wide(encoded.get());
+    auto arguments = L"-NoProfile -EncodedCommand " + encoded;
     auto result = ShellExecuteW(nullptr, L"runas", shell.c_str(), arguments.c_str(), nullptr, SW_SHOWNORMAL);
     if (reinterpret_cast<INT_PTR>(result) <= 32)
         throw std::runtime_error("Windows did not launch driver management.");

@@ -44,38 +44,35 @@ jobs:
             ${{ matrix.prefix }}-llvm-tools
             ${{ matrix.prefix }}-cmake
             ${{ matrix.prefix }}-ninja
-            ${{ matrix.prefix }}-meson
-            ${{ matrix.prefix }}-pkgconf
-            ${{ matrix.prefix }}-gdk-pixbuf2
-            ${{ matrix.prefix }}-glib-networking
-            ${{ matrix.prefix }}-nghttp2
-            ${{ matrix.prefix }}-libpsl
-            ${{ matrix.prefix }}-sqlite
-            ${{ matrix.prefix }}-zlib
+            ${{ matrix.prefix }}-openssl
             ${{ matrix.prefix }}-libjpeg-turbo
-      - name: Build static libsoup
-        shell: msys2 {0}
-        run: bash packaging/build-static-libsoup.sh "$PWD/build/static-deps/libsoup"
       - name: Build, test and stage
         shell: msys2 {0}
         run: |
           set -e
           rustc --version
           cargo --version
-          export PKG_CONFIG_PATH="$(cygpath -am "$PWD/build/static-deps/libsoup/lib/pkgconfig")${PKG_CONFIG_PATH:+;$PKG_CONFIG_PATH}"
-          pkg-config --variable=prefix libsoup-3.0
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_RC_COMPILER=llvm-windres -DRust_CARGO_TARGET=${{ matrix.arch == 'arm64' && 'aarch64-pc-windows-gnullvm' || 'x86_64-pc-windows-gnullvm' }}
           cmake --build build
           ctest --test-dir build --output-on-failure
           cmake --install build --prefix dist/CableScreen --component CableScreen
           bash packaging/windows.sh dist/CableScreen
-      - name: Check packaged executable and archive it
+      - name: Check the standalone executable and archive it
         shell: pwsh
         run: |
-          $process = Start-Process -FilePath 'dist/CableScreen/CableScreen.exe' -ArgumentList '--version' -PassThru -Wait
-          if ($process.ExitCode -ne 0) { throw "Packaged CableScreen exited with $($process.ExitCode)" }
-          if ((Get-ChildItem 'dist/CableScreen' -Filter '*.exe').Count -ne 1) { throw 'Expected exactly one executable.' }
+          # Run from an empty folder to prove the executable needs nothing beside it.
+          $isolated = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/isolated" -Force
+          Copy-Item 'dist/CableScreen/CableScreen.exe' $isolated
+          $process = Start-Process -FilePath "$isolated/CableScreen.exe" -ArgumentList '--version' -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "Standalone CableScreen exited with $($process.ExitCode)" }
+          if ((Get-ChildItem 'dist/CableScreen' -Filter '*.dll' -Recurse).Count -ne 0) { throw 'Unexpected DLLs in the package.' }
+          Copy-Item 'dist/CableScreen/CableScreen.exe' "CableScreen-Windows-${{ matrix.arch }}.exe"
           Compress-Archive -Path dist/CableScreen -DestinationPath CableScreen-Windows-${{ matrix.arch }}.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          path: CableScreen-Windows-${{ matrix.arch }}.exe
+          archive: false
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           path: CableScreen-Windows-${{ matrix.arch }}.zip
@@ -190,9 +187,11 @@ jobs:
         run: |
           assets=()
           for arch in x64 arm64; do
-            file="release-assets/CableScreen-Windows-$arch.zip"
-            test -s "$file"
-            assets+=("$file")
+            for extension in exe zip; do
+              file="release-assets/CableScreen-Windows-$arch.$extension"
+              test -s "$file"
+              assets+=("$file")
+            done
           done
           if existing=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name'); then
             missing=()

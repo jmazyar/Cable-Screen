@@ -1,55 +1,71 @@
 #pragma once
 
-#include <libsoup/soup.h>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
+namespace httplib {
+class Server;
+struct Request;
+struct Response;
+}
+
+using Bytes = std::shared_ptr<const std::string>;
+
 struct Snapshot {
-    std::shared_ptr<GBytes> data;
-    guint64 sequence = 0;
+    Bytes data;
+    std::uint64_t sequence = 0;
     std::string format;
     std::string error;
 };
 
+// Latest encoded frame (video or audio), shared between the capture thread and HTTP clients.
 class Frames {
 public:
-    void publish(GBytes *bytes, std::string format = {});
+    void publish(std::string bytes, std::string format = {});
     void fail(std::string error);
     Snapshot read() const;
+    // Blocks until a frame newer than `after` exists, an error is set, `stop` is raised or the deadline passes.
+    Snapshot wait(std::uint64_t after, std::chrono::steady_clock::time_point deadline,
+                  const std::atomic<bool> &stop) const;
+    void wake() const;
 
 private:
     mutable std::mutex mutex_;
+    mutable std::condition_variable changed_;
     Snapshot latest_;
 };
 
 class Server {
 public:
-    using Input = std::function<bool(const char *, gsize)>;
+    using Input = std::function<bool(const char *, std::size_t)>;
 
     Server(Frames &video, Frames *audio = nullptr, Input input = {}, std::string token = {},
            std::string tls_certificate = {}, std::string tls_private_key = {});
     ~Server();
-    void listen(const std::string &bind, const std::string &viewer, guint16 port);
-    guint16 port() const { return port_; }
+    Server(const Server &) = delete;
+    Server &operator=(const Server &) = delete;
+
+    void listen(const std::string &bind, const std::string &viewer, std::uint16_t port);
+    // Ends pending long-polls, closes the listeners and waits for request handlers. Idempotent.
+    void stop();
+    std::uint16_t port() const { return port_; }
     const std::string &url() const { return origin_; }
     const std::string &native_url() const { return native_origin_; }
 
 private:
-    struct Request {
-        SoupServerMessage *message;
-        Frames *frames;
-        guint64 after;
-        gint64 deadline;
-    };
-
-    static void handle(SoupServer *, SoupServerMessage *, const char *, GHashTable *, gpointer);
-    static void early(SoupServer *, SoupServerMessage *, const char *, GHashTable *, gpointer);
-    static gboolean tick(gpointer);
-    bool allowed(SoupServerMessage *) const;
-    bool send_frame(const Request &request, gint64 now);
+    void configure(httplib::Server &server);
+    bool allowed(const httplib::Request &request) const;
+    void stream(Frames &frames, const httplib::Request &request, httplib::Response &response);
+    std::uint16_t start(httplib::Server &server, const std::string &bind, std::uint16_t port);
 
     Frames &video_;
     Frames *audio_;
@@ -62,10 +78,12 @@ private:
     std::string native_origin_;
     std::string tls_certificate_;
     std::string tls_private_key_;
-    std::vector<std::string> origins_;
-    guint16 port_ = 0;
-    GInetAddress *viewer_ = nullptr;
-    SoupServer *server_;
-    guint timer_ = 0;
-    std::vector<Request> requests_;
+    std::uint32_t viewer_ = 0;
+    std::uint16_t port_ = 0;
+    std::atomic<bool> stopping_ = false;
+    std::vector<std::unique_ptr<httplib::Server>> servers_;
+    std::vector<std::thread> threads_;
 };
+
+// Parses a dotted-quad IPv4 address in host byte order.
+bool parse_ipv4(const std::string &text, std::uint32_t &address);
