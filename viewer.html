@@ -150,7 +150,7 @@ $('sound').onclick=playAudio;
 $('control').textContent=inputToken?'Control Windows':'Windows control off';
 $('control').onclick=()=>{
  if(!inputToken){
-  $('status').textContent='Enable “Allow Mac keyboard and mouse” in the Windows launcher and restart the stream.';
+  $('status').textContent='Enable “Allow remote keyboard, mouse, touch and pen” on the Windows host and restart the stream.';
   return;
  }
  if(!session){

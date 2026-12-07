@@ -389,7 +389,7 @@ export component MainWindow inherits Window {
                         HorizontalLayout {
                             alignment: start;
                             CheckBox {
-                                text: "Allow remote keyboard and mouse";
+                                text: "Allow remote keyboard, mouse, touch and pen";
                                 checked <=> root.input-enabled;
                                 enabled: !root.running;
                             }

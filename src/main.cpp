@@ -378,7 +378,7 @@ constexpr const char *usage = R"(Usage: CableScreen [OPTION...] — CableScreen 
   --extended             Stream a secondary display
   --virtual-display      Use the CableScreen driver
   --audio                Play host audio on the viewer instead of the host
-  --input                Allow remote keyboard and mouse
+  --input                Allow remote keyboard, mouse, touch and pen
   --tls-cert PATH        TLS certificate in PEM format
   --tls-key PATH         TLS private key in PEM format
   --driver ACTION        Manage the Windows driver (Install or Remove)

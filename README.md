@@ -14,7 +14,7 @@ Download **CableScreen-Windows-x64.exe** or **CableScreen-Windows-arm64.exe** fr
 4. Choose **Mirror**, **Existing display**, or **Extend with CableScreen driver**, then click **Start**.
 5. Open the viewer URL in a browser or in CableScreen Viewer. **Copy** puts it on the clipboard.
 
-Under **Play audio on**, choose **Host PC** to keep sound on the Windows machine, or **Viewer PC** to stream what the host’s default playback device plays to the viewer. The viewer decides which of its own speakers to use.
+Under **Play audio on**, choose **Host PC** to keep sound on the Windows machine, or **Viewer PC** to send it to the viewer instead. On Windows 11 (and Windows 10 build 20348 or later) the host’s speakers are muted while streaming and restored when you stop; on older versions the sound also keeps playing on the host. The viewer decides which of its own speakers to use.
 
 Use **Low bandwidth** on a slower connection or **Sharp text** for documents and drawings on a fast connection. **Sharp text** preserves more color detail and uses more bandwidth. You can also lower **Maximum resolution** if playback stutters.
 
@@ -34,7 +34,7 @@ On Ubuntu, the Linux viewer uses the system Fontconfig and keyboard libraries. I
 
 Enter the viewer URL and choose **Connect**. To hear the stream, set **Play audio on** to **Viewer PC** on the host. On the viewer, choose an output and click **Play audio**. Use **Mute** before changing viewer output devices. **System default** follows the viewer’s system audio routing.
 
-Enable **Allow remote keyboard and mouse** on the host and choose **Control Windows** on the viewer. The native viewer sends keys, clicks, and taps. For native Windows touch and pen events, including pressure and tilt when the device reports them, open the browser viewer and turn on **Control Windows**. The browser path supports one active touch or pen contact at a time.
+Enable **Allow remote keyboard, mouse, touch and pen** on the host and choose **Control Windows** on the viewer. The native viewer sends keys, clicks, and taps. For native Windows touch and pen events, including pressure and tilt when the device reports them, open the browser viewer and turn on **Control Windows**. The browser path supports one active touch or pen contact at a time.
 
 ## Windows virtual display
 
