@@ -78,5 +78,7 @@ private:
 void fit_frame(const Options &, int width, int height, int &out_width, int &out_height);
 std::string utf8(const wchar_t *);
 std::wstring wide(const std::string &);
+// True if Windows can stream host audio while the host's own speakers are muted.
+bool host_speakers_mutable();
 void initialize_desktop();
 void manage_driver(const std::string &action, const std::string &inf_path = {});

@@ -31,6 +31,7 @@ public:
                  }) : Server::Input{}, options.input ? random_token() : "",
                  options.tls_certificate, options.tls_private_key)
     {
+        audio_to_viewer = options.audio;
         server.listen(options.bind, options.viewer, static_cast<std::uint16_t>(options.port));
         // The encoder lives in the capture callback, which always runs on the capture thread.
         auto encoder = std::make_shared<JpegEncoder>(options.quality);
@@ -56,6 +57,7 @@ public:
         desktop.reset();
     }
     Frames video, audio;
+    bool audio_to_viewer = false;
     std::unique_ptr<Desktop> desktop;
     Server server;
 };
@@ -228,7 +230,12 @@ void start(WindowState &state)
             status(state, "Audio unavailable. " + audio.error);
         } else if (video.sequence && !state.has_frame) {
             state.has_frame = true;
-            status(state, "Streaming. Open the viewer URL in your browser.");
+            std::string message = "Streaming. Open the viewer URL on the viewer device.";
+            if (state.session->audio_to_viewer)
+                message += host_speakers_mutable()
+                    ? " Audio plays on the viewer; host speakers are muted until you stop."
+                    : " Audio plays on the viewer and, on this Windows version, also on the host.";
+            status(state, message);
         }
     });
 }

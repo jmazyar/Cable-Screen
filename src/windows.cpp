@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <wincrypt.h>
 #include <audioclient.h>
+#include <endpointvolume.h>
 #include <mmdeviceapi.h>
 #include <shellapi.h>
 #include <nlohmann/json.hpp>
@@ -166,7 +167,119 @@ void check(HRESULT result, const char *description)
         throw std::runtime_error(description);
 }
 
-// Captures what the host's default playback device plays (WASAPI loopback).
+// Windows 10 build 20348 added process loopback capture. MinGW lacks audioclientactivationparams.h,
+// so these mirror the Windows SDK's AUDIOCLIENT_ACTIVATION_PARAMS layout.
+struct ProcessLoopbackParams {
+    DWORD target_process_id;
+    DWORD mode; // PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE = 1
+};
+struct ActivationParams {
+    DWORD type; // AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK = 1
+    ProcessLoopbackParams loopback;
+};
+constexpr DWORD process_loopback_build = 20348;
+
+DWORD windows_build()
+{
+    using GetVersion = LONG (WINAPI *)(OSVERSIONINFOW *);
+    auto *ntdll = GetModuleHandleW(L"ntdll.dll");
+    auto get_version = ntdll ? reinterpret_cast<GetVersion>(GetProcAddress(ntdll, "RtlGetVersion")) : nullptr;
+    OSVERSIONINFOW version{};
+    version.dwOSVersionInfoSize = sizeof(version);
+    return get_version && get_version(&version) == 0 ? version.dwBuildNumber : 0;
+}
+
+class ActivationHandler final : public IActivateAudioInterfaceCompletionHandler, public IAgileObject {
+public:
+    HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override
+    {
+        if (iid == __uuidof(IUnknown) || iid == __uuidof(IActivateAudioInterfaceCompletionHandler))
+            *out = static_cast<IActivateAudioInterfaceCompletionHandler *>(this);
+        else if (iid == __uuidof(IAgileObject))
+            *out = static_cast<IAgileObject *>(this);
+        else {
+            *out = nullptr;
+            return E_NOINTERFACE;
+        }
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++references_; }
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+        const auto remaining = --references_;
+        if (!remaining)
+            delete this;
+        return remaining;
+    }
+    HRESULT STDMETHODCALLTYPE ActivateCompleted(IActivateAudioInterfaceAsyncOperation *) override
+    {
+        SetEvent(done);
+        return S_OK;
+    }
+
+private:
+    ~ActivationHandler() { if (done) CloseHandle(done); }
+    std::atomic<ULONG> references_ = 1;
+};
+
+// Opens a capture client for every process except CableScreen. The audio is tapped before the
+// speakers, so the host's playback device can be muted without silencing the stream.
+bool open_process_loopback(ComPointer<IAudioClient> &client)
+{
+    if (windows_build() < process_loopback_build)
+        return false;
+    using Activate = HRESULT (WINAPI *)(LPCWSTR, REFIID, PROPVARIANT *,
+        IActivateAudioInterfaceCompletionHandler *, IActivateAudioInterfaceAsyncOperation **);
+    auto *library = LoadLibraryW(L"mmdevapi.dll");
+    auto activate = library ? reinterpret_cast<Activate>(GetProcAddress(library, "ActivateAudioInterfaceAsync")) : nullptr;
+    if (!activate)
+        return false;
+    ActivationParams params{1, {GetCurrentProcessId(), 1}};
+    PROPVARIANT variant{};
+    variant.vt = VT_BLOB;
+    variant.blob.cbSize = sizeof(params);
+    variant.blob.pBlobData = reinterpret_cast<BYTE *>(&params);
+    auto *handler = new ActivationHandler;
+    ComPointer<IActivateAudioInterfaceAsyncOperation> operation;
+    HRESULT result = E_FAIL;
+    ComPointer<IUnknown> activated;
+    if (handler->done && SUCCEEDED(activate(L"VAD\\Process_Loopback", __uuidof(IAudioClient), &variant,
+            handler, &operation.value))
+        && WaitForSingleObject(handler->done, 5000) == WAIT_OBJECT_0)
+        operation->GetActivateResult(&result, &activated.value);
+    handler->Release();
+    return SUCCEEDED(result) && activated.value
+        && SUCCEEDED(activated->QueryInterface(__uuidof(IAudioClient), client.out()));
+}
+
+// Mutes the host's playback device while it exists and restores the previous state afterwards.
+class SpeakerMute {
+public:
+    explicit SpeakerMute(IMMDevice *device)
+    {
+        BOOL muted = FALSE;
+        if (SUCCEEDED(device->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, volume_.out()))
+            && SUCCEEDED(volume_->GetMute(&muted)) && !muted)
+            changed_ = SUCCEEDED(volume_->SetMute(TRUE, nullptr));
+    }
+    ~SpeakerMute()
+    {
+        if (changed_)
+            volume_->SetMute(FALSE, nullptr);
+    }
+    SpeakerMute(const SpeakerMute &) = delete;
+    SpeakerMute &operator=(const SpeakerMute &) = delete;
+
+private:
+    ComPointer<IAudioEndpointVolume> volume_;
+    bool changed_ = false;
+};
+
+// Streams the host's audio to the viewer. Where Windows supports process loopback, the host's
+// speakers are muted for the duration; otherwise the default playback device is captured as is.
 void capture_audio(const std::atomic<bool> &running, const AudioFrame &publish)
 {
     using namespace std::chrono;
@@ -180,8 +293,10 @@ void capture_audio(const std::atomic<bool> &running, const AudioFrame &publish)
         __uuidof(IMMDeviceEnumerator), enumerator.out()), "Cannot enumerate Windows audio devices.");
     check(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device.value),
         "The Windows default playback device is unavailable.");
-    check(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, client.out()),
-        "Cannot open the Windows playback endpoint.");
+    const bool process_loopback = open_process_loopback(client);
+    if (!process_loopback)
+        check(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, client.out()),
+            "Cannot open the Windows playback endpoint.");
 
     WAVEFORMATEX format{};
     format.wFormatTag = WAVE_FORMAT_PCM;
@@ -190,11 +305,23 @@ void capture_audio(const std::atomic<bool> &running, const AudioFrame &publish)
     format.wBitsPerSample = 16;
     format.nBlockAlign = format.nChannels * format.wBitsPerSample / 8;
     format.nAvgBytesPerSec = format.nSamplesPerSec * format.nBlockAlign;
-    check(client->Initialize(AUDCLNT_SHAREMODE_SHARED,
-        AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-        1000000, 0, &format, nullptr), "Cannot start WASAPI loopback capture.");
+    DWORD flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+        | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+    if (process_loopback)
+        flags |= AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+    check(client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 1000000, 0, &format, nullptr),
+        "Cannot start WASAPI loopback capture.");
+    std::unique_ptr<void, decltype(&CloseHandle)> ready(nullptr, CloseHandle);
+    if (process_loopback) {
+        ready.reset(CreateEventW(nullptr, FALSE, FALSE, nullptr));
+        if (!ready || FAILED(client->SetEventHandle(ready.get())))
+            throw std::runtime_error("Cannot start Windows audio capture.");
+    }
     check(client->GetService(__uuidof(IAudioCaptureClient), capture.out()), "Cannot open the WASAPI capture stream.");
     check(client->Start(), "Cannot start the Windows audio stream.");
+    std::optional<SpeakerMute> mute;
+    if (process_loopback)
+        mute.emplace(device.value);
 
     constexpr size_t packet_size = 48000 * 2 * 2 / 20;
     std::vector<unsigned char> pending;
@@ -203,10 +330,10 @@ void capture_audio(const std::atomic<bool> &running, const AudioFrame &publish)
         check(capture->GetNextPacketSize(&frames), "Windows audio capture stopped.");
         while (frames && running) {
             BYTE *bytes = nullptr;
-            DWORD flags = 0;
-            check(capture->GetBuffer(&bytes, &frames, &flags, nullptr, nullptr), "Cannot read Windows audio.");
+            DWORD buffer_flags = 0;
+            check(capture->GetBuffer(&bytes, &frames, &buffer_flags, nullptr, nullptr), "Cannot read Windows audio.");
             auto length = frames * format.nBlockAlign;
-            if (flags & AUDCLNT_BUFFERFLAGS_SILENT)
+            if (buffer_flags & AUDCLNT_BUFFERFLAGS_SILENT)
                 pending.resize(pending.size() + length, 0);
             else
                 pending.insert(pending.end(), bytes, bytes + length);
@@ -219,7 +346,10 @@ void capture_audio(const std::atomic<bool> &running, const AudioFrame &publish)
                 "48000,2");
             pending.erase(pending.begin(), pending.begin() + used);
         }
-        std::this_thread::sleep_for(milliseconds(10));
+        if (ready)
+            WaitForSingleObject(ready.get(), 20);
+        else
+            std::this_thread::sleep_for(milliseconds(10));
     }
     client->Stop();
 }
@@ -603,6 +733,11 @@ std::vector<MonitorInfo> displays()
         return TRUE;
     }, reinterpret_cast<LPARAM>(&result));
     return result;
+}
+
+bool host_speakers_mutable()
+{
+    return windows_build() >= process_loopback_build;
 }
 
 void initialize_desktop()
