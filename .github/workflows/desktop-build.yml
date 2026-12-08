@@ -79,94 +79,91 @@ jobs:
           archive: false
           if-no-files-found: error
 
-  # Viewer builds are paused. Uncomment these jobs to restore them.
-  #  desktop-viewer:
-  #    name: Viewer ${{ matrix.name }}
-  #    if: github.ref_type != 'tag' && !inputs.release_tag
-  #    timeout-minutes: 90
-  #    strategy:
-  #      fail-fast: false
-  #      matrix:
-  #        include:
-  #          - { name: macOS-x64, runner: macos-15-intel }
-  #          - { name: macOS-arm64, runner: macos-15 }
-  #          - { name: Linux-x64, runner: ubuntu-24.04 }
-  #          - { name: Linux-arm64, runner: ubuntu-24.04-arm }
-  #    runs-on: ${{ matrix.runner }}
-  #    steps:
-  #      - uses: actions/checkout@v6
-  #        with:
-  #          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
-  #      - uses: dtolnay/rust-toolchain@stable
-  #      - name: Install Linux build dependencies
-  #        if: runner.os == 'Linux'
-  #        run: sudo apt-get update && sudo apt-get install -y ninja-build libfontconfig1-dev libxkbcommon-dev libwayland-dev
-  #      - name: Ensure Ninja is available on macOS
-  #        if: runner.os == 'macOS'
-  #        run: command -v ninja || brew install ninja
-  #      - name: Build and package viewer
-  #        shell: bash
-  #        run: |
-  #          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-  #          cmake --build build --parallel 3
-  #          cmake --install build --prefix dist
-  #          if [[ "$RUNNER_OS" == macOS ]]; then
-  #            codesign --force --sign - dist/CableScreenViewer.app
-  #            ditto -c -k --sequesterRsrc --keepParent dist/CableScreenViewer.app CableScreen-Viewer-${{ matrix.name }}.zip
-  #          else
-  #            tar -czf CableScreen-Viewer-${{ matrix.name }}.tar.gz -C dist CableScreenViewer
-  #          fi
-  #      - uses: actions/upload-artifact@v7
-  #        with:
-  #          path: CableScreen-Viewer-${{ matrix.name }}.*
-  #          archive: false
-  #          if-no-files-found: error
-  #
-  #  android-viewer:
-  #    name: Viewer Android ARM64
-  #    if: github.ref_type != 'tag' && !inputs.release_tag
-  #    runs-on: ubuntu-24.04
-  #    timeout-minutes: 90
-  #    steps:
-  #      - uses: actions/checkout@v6
-  #        with:
-  #          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
-  #      - uses: dtolnay/rust-toolchain@stable
-  #        with:
-  #          targets: aarch64-linux-android
-  #      - uses: actions/setup-java@v5
-  #        with:
-  #          distribution: temurin
-  #          java-version: '17'
-  #      - uses: android-actions/setup-android@v4
-  #        with:
-  #          packages: ''
-  #      - uses: gradle/actions/setup-gradle@v4
-  #        with:
-  #          gradle-version: '8.11'
-  #      - name: Install Android SDK packages
-  #        shell: bash
-  #        run: |
-  #          sdkmanager --version
-  #          sdkmanager --channel=3 'platforms;android-35' 'cmake;3.22.1' 'ndk;30.0.16248370'
-  #      - name: Build Android viewer APK
-  #        shell: bash
-  #        run: |
-  #          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/30.0.16248370"
-  #          gradle -p android assembleDebug
-  #          cp android/build/outputs/apk/debug/*-debug.apk CableScreen-Viewer-Android-arm64.apk
-  #      - uses: actions/upload-artifact@v7
-  #        with:
-  #          path: CableScreen-Viewer-Android-arm64.apk
-  #          archive: false
-  #          if-no-files-found: error
+  desktop-viewer:
+    name: Viewer ${{ matrix.name }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS-x64, runner: macos-15-intel }
+          - { name: macOS-arm64, runner: macos-15 }
+          - { name: Linux-x64, runner: ubuntu-24.04 }
+          - { name: Linux-arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build pkg-config libfontconfig1-dev libglib2.0-dev libxkbcommon-dev libwayland-dev
+      - name: Ensure Ninja is available on macOS
+        if: runner.os == 'macOS'
+        run: command -v ninja || brew install ninja
+      - name: Build and package viewer
+        shell: bash
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 3
+          cmake --install build --prefix dist
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            codesign --force --sign - dist/CableScreenViewer.app
+            ditto -c -k --sequesterRsrc --keepParent dist/CableScreenViewer.app CableScreen-Viewer-${{ matrix.name }}.zip
+          else
+            tar -czf CableScreen-Viewer-${{ matrix.name }}.tar.gz -C dist CableScreenViewer
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          path: CableScreen-Viewer-${{ matrix.name }}.*
+          archive: false
+          if-no-files-found: error
+
+  android-viewer:
+    name: Viewer Android ARM64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: ''
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11'
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          sdkmanager --version
+          sdkmanager --channel=3 'platforms;android-35' 'cmake;3.22.1' 'ndk;30.0.16248370'
+      - name: Build Android viewer APK
+        shell: bash
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/30.0.16248370"
+          gradle -p android assembleDebug
+          cp android/build/outputs/apk/debug/*-debug.apk CableScreen-Viewer-Android-arm64.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          path: CableScreen-Viewer-Android-arm64.apk
+          archive: false
+          if-no-files-found: error
 
   release:
     name: Publish release archives
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'workflow_dispatch' && startsWith(inputs.release_tag, 'v'))
-    needs: [windows]
+    needs: [windows, desktop-viewer, android-viewer]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -178,7 +175,13 @@ jobs:
           path: release-assets
           merge-multiple: true
           skip-decompress: true
-      - name: Publish Windows host archives
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: CableScreen-Viewer-*
+          path: release-assets
+          merge-multiple: true
+          skip-decompress: true
+      - name: Publish host and viewer packages
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -192,6 +195,11 @@ jobs:
               test -s "$file"
               assets+=("$file")
             done
+          done
+          for package in macOS-x64.zip macOS-arm64.zip Linux-x64.tar.gz Linux-arm64.tar.gz Android-arm64.apk; do
+            file="release-assets/CableScreen-Viewer-$package"
+            test -s "$file"
+            assets+=("$file")
           done
           if existing=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name'); then
             missing=()
