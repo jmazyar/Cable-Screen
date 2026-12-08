@@ -534,7 +534,8 @@ void run_viewer()
         connected = endpoint;
         std::string wake_error;
         ui->set_wake_status(keep_awake.start(wake_error)
-            ? "" : "Could not keep the screen awake: " + wake_error);
+            ? slint::SharedString{}
+            : slint::SharedString("Could not keep the screen awake: " + wake_error));
         ui->set_frame(slint::Image{});
         ui->set_connected(true);
         ui->set_status("Connecting…");
