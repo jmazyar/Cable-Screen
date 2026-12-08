@@ -212,5 +212,6 @@ jobs:
               gh release upload "$RELEASE_TAG" "${missing[@]}"
             fi
           else
-            gh release create "$RELEASE_TAG" "${assets[@]}" --verify-tag --generate-notes
+            gh release create "$RELEASE_TAG" "${assets[@]}" \
+              --title "CableScreen $RELEASE_TAG" --verify-tag --generate-notes
           fi
