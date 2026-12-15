@@ -71,11 +71,13 @@ Enable **Allow remote keyboard, mouse, touch and pen** on the host and choose **
 
 ## Windows virtual display
 
-**Existing display** shares a secondary display already present in Windows. **Extend with CableScreen driver** creates a temporary virtual monitor on Windows 11 using the signed CableScreen driver.
+**Existing display** shares a secondary display already present in Windows. **Extend with virtual display** adds a temporary monitor for the duration of the stream and removes it when you stop, so the viewer becomes a true second screen.
 
-Click **Get signed driver** to open the upstream [Virtual Display Driver releases](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases). Install the signed package for your architecture and add a monitor with its controls. In CableScreen, refresh, choose **Existing display**, and select that monitor. The driver installs separately from the host executable.
+The first time, click **Install driver** and approve the Windows prompt. CableScreen downloads the signed [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) (MIT license), checks its checksum and signature, and installs it. After that, choose **Extend with virtual display** and click **Start**. **Remove driver** uninstalls it; a Virtual Display Driver monitor set up by another app is left in place. If a virtual monitor is already on when you start, CableScreen streams that monitor.
 
-If you have the signed CableScreen driver, use **Choose signed INF** and approve the Windows prompt. **Extend with CableScreen driver** creates the display for the duration of the stream. **Remove driver** uninstalls the CableScreen driver.
+To use your own signed CableScreen driver instead, click **Use own INF…** and choose `CableScreenVirtualDisplay.inf`. When both drivers are installed, CableScreen uses its own.
+
+For a setup with no driver at all, plug an HDMI or DisplayPort dummy plug into the host and choose **Existing display**.
 
 Build the driver from Visual Studio Developer PowerShell with Desktop development with C++ and a matching Windows SDK and WDK.
 

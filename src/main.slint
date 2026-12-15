@@ -422,14 +422,15 @@ export component MainWindow inherits Window {
 
                 Section {
                     title: "Virtual display driver";
-                    subtitle: "Needed only for Extend with CableScreen driver. Existing display works with any driver that adds a monitor.";
+                    subtitle: "Needed only for Extend with virtual display. Install driver downloads the signed driver and asks for administrator approval once.";
                     HorizontalLayout {
                         alignment: start;
                         spacing: 8px;
                         Button {
-                            text: "Choose signed INF…";
+                            text: "Install driver";
+                            primary: true;
                             enabled: !root.running;
-                            clicked => { root.install-driver-requested(); }
+                            clicked => { root.download-driver-requested(); }
                         }
                         Button {
                             text: "Remove driver";
@@ -437,8 +438,9 @@ export component MainWindow inherits Window {
                             clicked => { root.remove-driver-requested(); }
                         }
                         Button {
-                            text: "Get signed driver";
-                            clicked => { root.download-driver-requested(); }
+                            text: "Use own INF…";
+                            enabled: !root.running;
+                            clicked => { root.install-driver-requested(); }
                         }
                     }
                 }

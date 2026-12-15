@@ -55,9 +55,26 @@ bool is_virtual(const wchar_t *adapter)
             return false;
         auto id = std::wstring(device.DeviceID);
         std::transform(id.begin(), id.end(), id.begin(), [](wchar_t c) { return std::towupper(c); });
-        if (id.find(L"#CSX0001#") != std::wstring::npos)
+        // CSX0001 is the CableScreen driver's monitor; MTT1337 is the Virtual Display Driver's.
+        if (id.find(L"#CSX0001#") != std::wstring::npos || id.find(L"#MTT1337#") != std::wstring::npos)
             return true;
     }
+}
+
+// True if Windows holds a staged driver package whose INF has this lowercase name.
+bool driver_staged(const wchar_t *inf)
+{
+    wchar_t windows[MAX_PATH];
+    auto size = GetWindowsDirectoryW(windows, MAX_PATH);
+    if (!size || size >= MAX_PATH)
+        return false;
+    auto pattern = std::wstring(windows) + L"\\System32\\DriverStore\\FileRepository\\" + inf + L"_*";
+    WIN32_FIND_DATAW found{};
+    auto search = FindFirstFileW(pattern.c_str(), &found);
+    if (search == INVALID_HANDLE_VALUE)
+        return false;
+    FindClose(search);
+    return true;
 }
 
 struct SoftwareDevice {
@@ -100,8 +117,20 @@ struct SoftwareDevice {
         auto create = library ? reinterpret_cast<Create>(GetProcAddress(library, "SwDeviceCreate")) : nullptr;
         if (!create || !close || !ready)
             throw std::runtime_error("Windows software display APIs are unavailable.");
-        static const wchar_t hardware[] = L"CableScreenVirtualDisplay\0";
-        CreateInfo info{sizeof(info), L"CableScreenVirtualDisplay", hardware, nullptr, nullptr,
+        // Prefer the CableScreen driver; otherwise use the signed Virtual Display Driver, whose
+        // INF also matches the plain MttVDD hardware ID for devices that apps create on demand.
+        const wchar_t *instance = nullptr, *hardware = nullptr;
+        if (driver_staged(L"cablescreenvirtualdisplay.inf")) {
+            instance = L"CableScreenVirtualDisplay";
+            hardware = L"CableScreenVirtualDisplay\0";
+        } else if (driver_staged(L"mttvdd.inf")) {
+            instance = L"MttVDD";
+            hardware = L"MttVDD\0";
+        } else {
+            throw std::runtime_error("Install the virtual display driver first: click Install driver.");
+        }
+        // Removable, silent install, driver required.
+        CreateInfo info{sizeof(info), instance, hardware, nullptr, nullptr,
                         0x01 | 0x02 | 0x08, L"CableScreen Virtual Display", nullptr, nullptr};
         if (FAILED(create(L"CableScreen", L"HTREE\\ROOT\\0", &info, 0, nullptr, created, this, &device)))
             throw std::runtime_error("Cannot create the CableScreen virtual display.");
@@ -114,7 +143,7 @@ struct SoftwareDevice {
                 break;
         }
         if (running)
-            throw std::runtime_error("Cannot start the CableScreen virtual display. Stage the signed Windows driver first.");
+            throw std::runtime_error("Cannot start the virtual display. Reinstall the driver with Install driver.");
     }
 };
 
@@ -639,15 +668,25 @@ private:
     void record(const Options &options, const VideoFrame &frame) {
         using namespace std::chrono;
         std::unique_ptr<SoftwareDevice> device;
+        const auto find_virtual = [](const std::vector<MonitorInfo> &available) {
+            return std::find_if(available.begin(), available.end(),
+                [](const auto &display) { return display.virtual_display && !display.primary; });
+        };
         if (options.virtual_display) {
-            device = std::make_unique<SoftwareDevice>();
-            device->open(running_);
+            // A virtual monitor that is already on, such as one another app added, is used as is.
+            auto present = displays();
+            if (auto selected = find_virtual(present); selected != present.end()) {
+                std::lock_guard lock(mutex_);
+                monitor_ = *selected;
+            } else {
+                device = std::make_unique<SoftwareDevice>();
+                device->open(running_);
+            }
             auto deadline = steady_clock::now() + seconds(12);
             auto extend_at = steady_clock::now() + seconds(1);
-            while (running_ && steady_clock::now() < deadline) {
+            while (!monitor_ && running_ && steady_clock::now() < deadline) {
                 auto available = displays();
-                auto selected = std::find_if(available.begin(), available.end(),
-                    [](const auto &display) { return display.virtual_display && !display.primary; });
+                auto selected = find_virtual(available);
                 if (selected != available.end()) {
                     std::lock_guard lock(mutex_);
                     monitor_ = *selected;
@@ -662,7 +701,7 @@ private:
             if (!running_)
                 return;
             if (!monitor_)
-                throw std::runtime_error("The CableScreen virtual display did not become active.");
+                throw std::runtime_error("The virtual display did not become active.");
         }
         const auto display = *monitor_;
         int width = 0, height = 0;
@@ -749,9 +788,9 @@ std::unique_ptr<Desktop> make_desktop() { return std::make_unique<WindowsDesktop
 
 void manage_driver(const std::string &action, const std::string &inf_path)
 {
-    if ((action != "Install" && action != "Remove") || (action == "Install" && inf_path.empty())
-        || inf_path.find('"') != std::string::npos)
-        throw std::runtime_error("Choose Install with a signed INF, or Remove.");
+    if ((action != "Install" && action != "Download" && action != "Remove")
+        || (action == "Install" && inf_path.empty()) || inf_path.find('"') != std::string::npos)
+        throw std::runtime_error("Choose Download, Install with a signed INF, or Remove.");
     auto command = L"& {\n" + wide(std::string(resources::manage_driver_script)) + L"\n} -Action " + wide(action);
     if (action == "Install") {
         auto path = wide(inf_path);

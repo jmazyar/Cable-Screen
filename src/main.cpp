@@ -376,13 +376,14 @@ constexpr const char *usage = R"(Usage: CableScreen [OPTION...] — CableScreen 
   --quality QUALITY      JPEG quality
   --mirror               Mirror the primary display
   --extended             Stream a secondary display
-  --virtual-display      Use the CableScreen driver
+  --virtual-display      Add a virtual monitor for the stream and extend to it
   --audio                Play host audio on the viewer instead of the host
   --input                Allow remote keyboard, mouse, touch and pen
   --tls-cert PATH        TLS certificate in PEM format
   --tls-key PATH         TLS private key in PEM format
-  --driver ACTION        Manage the Windows driver (Install or Remove)
-  --inf PATH             Path to signed driver INF
+  --driver ACTION        Manage the virtual display driver: Download (fetch and
+                         install the signed driver), Install (with --inf) or Remove
+  --inf PATH             Path to a signed CableScreen driver INF
   --list-monitors        List available displays
   --version              Show the app version
   -h, --help             Show this help
@@ -558,15 +559,18 @@ int run_gui()
         }
     });
     ui->on_download_driver_requested([&state] {
-        const auto result = ShellExecuteW(nullptr, L"open",
-            L"https://github.com/VirtualDrivers/Virtual-Display-Driver/releases",
-            nullptr, nullptr, SW_SHOWNORMAL);
-        if (reinterpret_cast<INT_PTR>(result) <= 32)
-            status(state, "Could not open the signed driver download page.");
-        else
-            status(state, "After installing the driver and adding a monitor, refresh and choose Existing display.");
+        if (state.session) {
+            status(state, "Stop the stream before changing the display driver.");
+            return;
+        }
+        try {
+            manage_driver("Download");
+            status(state, "Approve the Windows prompt. When the driver is installed, choose Extend with virtual display and Start.");
+        } catch (const std::exception &error) {
+            status(state, error.what());
+        }
     });
-    ui->set_mode_items(model_from({"Mirror", "Existing display", "Extend with CableScreen driver"}));
+    ui->set_mode_items(model_from({"Mirror", "Existing display", "Extend with virtual display"}));
     ui->on_start_requested([&state] { start(state); });
     ui->on_stop_requested([&state] { stop(state); });
     ui->on_refresh_requested([&state] { refresh(state, true); });
