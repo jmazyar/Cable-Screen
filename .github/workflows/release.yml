@@ -325,9 +325,20 @@ jobs:
           if gh release view "$tag" "${repo[@]}" >/dev/null 2>&1; then
             gh release delete "$tag" "${repo[@]}" --yes
           fi
-          # Tag the built commit, unless the tag already points at it.
-          if ! git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+          # Tag the built commit, unless the tag already exists. The API refuses to create a
+          # tag that someone else created in the meantime.
+          tagged() {
+            git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}" | tail -n 1 | cut -f 1
+          }
+          if [[ -z "$(tagged)" ]]; then
             gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" >/dev/null
+          fi
+          # The tag may have been created or moved while the files were building: the release
+          # must only attach files built from the commit the tag names.
+          commit=$(tagged)
+          if [[ "$commit" != "$GITHUB_SHA" ]]; then
+            echo "::error::$tag now points at ${commit::7}, not the built commit ${GITHUB_SHA::7}. Nothing was published."
+            exit 1
           fi
           gh release create "$tag" dist/* "${repo[@]}" --verify-tag \
             --title "CableScreen $tag" --generate-notes "${kind[@]}"

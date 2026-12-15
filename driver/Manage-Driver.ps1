@@ -17,6 +17,9 @@ $deviceId = 'SWD\CableScreen\CableScreenVirtualDisplay'
 $vddDeviceId = 'SWD\CableScreen\MttVDD'
 $vddRelease = '26.12.3'
 $vddSigner = 'CN=SignPath Foundation'
+# Records the driver package CableScreen added, so Remove never deletes one it did not install.
+$ownerKey = 'HKLM:\SOFTWARE\CableScreen'
+$ownerValue = 'VirtualDisplayDriverPackage'
 $vddPackages = @{
     x64   = '9238068c6288e05445381e7bfb111d71e1a554d44f5f9293d5156d181c83c066'
     ARM64 = '7cab01391c58219fd37d04d01114a1f9b55241c321b3b0b074ffbaa3868c2274'
@@ -43,6 +46,13 @@ function Get-WindowsArchitecture {
         'Arm64' { return 'ARM64' }
         default { throw "The virtual display driver is not available for $architecture Windows." }
     }
+}
+
+function Get-VddPackages {
+    @(Get-WindowsDriver -Online | Where-Object {
+        $_.ClassName -eq 'Display' -and $_.Driver -match '^oem\d+\.inf$' -and
+        [IO.Path]::GetFileName($_.OriginalFileName) -eq 'MttVDD.inf'
+    })
 }
 
 function Remove-Packages([scriptblock]$Match) {
@@ -91,8 +101,15 @@ try {
             if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notlike "$vddSigner*") {
                 throw 'The driver catalog does not carry the expected signature. Nothing was installed.'
             }
+            $before = @(Get-VddPackages | ForEach-Object Driver)
             Write-Host 'Installing the signed driver. Approve the Windows Security prompt if it appears.'
             Invoke-PnpUtil /add-driver (Join-Path $files 'MttVDD.inf')
+            # Claim only a package this run added; one that was already there belongs to someone else.
+            $added = @(Get-VddPackages | Where-Object Driver -NotIn $before)
+            if ($added.Count -eq 1) {
+                New-Item -Path $ownerKey -Force | Out-Null
+                Set-ItemProperty -Path $ownerKey -Name $ownerValue -Value $added[0].Driver
+            }
         } finally {
             Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
         }
@@ -110,12 +127,23 @@ try {
         Remove-Packages {
             $_.ProviderName -eq 'CableScreen' -and [IO.Path]::GetFileName($_.OriginalFileName) -eq $packageName
         }
-        # Keep the Virtual Display Driver if a monitor of its own, added outside CableScreen, still uses it.
-        $ownVdd = @(Get-PnpDevice -Class Display | Where-Object { $_.HardwareID -contains 'Root\MttVDD' })
-        if ($ownVdd) {
-            Write-Host 'Kept the Virtual Display Driver because another app set up a monitor with it.'
-        } else {
-            Remove-Packages { [IO.Path]::GetFileName($_.OriginalFileName) -eq 'MttVDD.inf' }
+        # Delete the Virtual Display Driver only if CableScreen installed it and no other device,
+        # present or not, uses it; other apps may share the same package.
+        $owned = (Get-ItemProperty -Path $ownerKey -Name $ownerValue -ErrorAction SilentlyContinue).$ownerValue
+        $package = if ($owned) { Get-VddPackages | Where-Object Driver -EQ $owned }
+        $others = @(Get-PnpDevice -Class Display | Where-Object {
+            $_.InstanceId -ne $vddDeviceId -and
+            ($_.HardwareID -contains 'MttVDD' -or $_.HardwareID -contains 'Root\MttVDD')
+        })
+        if ($package -and -not $others) {
+            Invoke-PnpUtil /delete-driver $package.Driver /uninstall
+        } elseif ($package) {
+            Write-Host 'Kept the Virtual Display Driver because another app uses it.'
+        } elseif (Get-VddPackages) {
+            Write-Host 'Kept the Virtual Display Driver because CableScreen did not install it.'
+        }
+        if ($owned -and -not ($package -and $others)) {
+            Remove-ItemProperty -Path $ownerKey -Name $ownerValue -ErrorAction SilentlyContinue
         }
         Write-Host 'CableScreen virtual display cleanup complete.'
     }
