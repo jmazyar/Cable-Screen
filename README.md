@@ -3,7 +3,19 @@
 [![Latest release](https://img.shields.io/github/v/release/jmazyar/cable-screen?label=latest%20release&logo=github&sort=semver)](https://github.com/jmazyar/cable-screen/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/jmazyar/cable-screen/total?logo=github)](https://github.com/jmazyar/cable-screen/releases)
 
-**[⬇️ Download the latest version](https://github.com/jmazyar/cable-screen/releases/latest)**
+**Stream your Windows desktop to another screen over a cable or local network: a portable host, viewed in a browser or a native app.**
+
+| Platform | Download |
+| --- | --- |
+| Windows host x64 | [CableScreen-Windows-x64.exe](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Windows-x64.exe) · [ZIP](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Windows-x64.zip) |
+| Windows host ARM64 | [CableScreen-Windows-arm64.exe](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Windows-arm64.exe) · [ZIP](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Windows-arm64.zip) |
+| Viewer macOS (Apple silicon) | [CableScreen-Viewer-macOS-arm64.zip](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Viewer-macOS-arm64.zip) |
+| Viewer macOS (Intel) | [CableScreen-Viewer-macOS-x64.zip](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Viewer-macOS-x64.zip) |
+| Viewer Linux x64 | [CableScreen-Viewer-Linux-x64.tar.gz](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Viewer-Linux-x64.tar.gz) |
+| Viewer Linux ARM64 | [CableScreen-Viewer-Linux-arm64.tar.gz](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Viewer-Linux-arm64.tar.gz) |
+| Viewer Android ARM64 | [CableScreen-Viewer-Android-arm64.apk](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Viewer-Android-arm64.apk) |
+
+Any modern browser also works as a viewer, with nothing to install.
 
 CableScreen streams a Windows desktop over a local network. The C++ host uses Slint. View the stream in a browser or in the C++ and Slint viewer for Android, Linux, and macOS.
 
