@@ -731,11 +731,12 @@ private:
                     throw std::runtime_error("Windows display layout changed. Restart the stream.");
                 next_check = now + seconds(1);
             }
+            // No CAPTUREBLT: it makes Windows hide and redraw the cursor on every copy, so the
+            // pointer flickers. With desktop composition the copy includes layered windows anyway.
             const bool copied = scaled
                 ? StretchBlt(dc.memory, 0, 0, width, height, dc.screen, display.x, display.y,
-                             display.width, display.height, SRCCOPY | CAPTUREBLT)
-                : BitBlt(dc.memory, 0, 0, width, height, dc.screen, display.x, display.y,
-                         SRCCOPY | CAPTUREBLT);
+                             display.width, display.height, SRCCOPY)
+                : BitBlt(dc.memory, 0, 0, width, height, dc.screen, display.x, display.y, SRCCOPY);
             if (!copied) {
                 if (++capture_failures >= 10)
                     throw std::runtime_error("Windows screen capture failed repeatedly.");

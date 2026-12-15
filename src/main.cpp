@@ -582,6 +582,11 @@ int run_gui()
         state.suggested_viewer = std::string(value);
         state.ui->set_viewer_ip(value);
     });
+    // Closing the window quits the app; Minimize to tray is the way to keep it running.
+    ui->window().on_close_requested([] {
+        slint::quit_event_loop();
+        return slint::CloseRequestResponse::HideWindow;
+    });
     refresh(state, true);
     if (tray) {
         ui->show();
