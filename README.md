@@ -1,12 +1,17 @@
 # CableScreen
 
+[![Latest release](https://img.shields.io/github/v/release/jmazyar/cable-screen?label=latest%20release&logo=github&sort=semver)](https://github.com/jmazyar/cable-screen/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/jmazyar/cable-screen/total?logo=github)](https://github.com/jmazyar/cable-screen/releases)
+
+**[⬇️ Download the latest version](https://github.com/jmazyar/cable-screen/releases/latest)**
+
 CableScreen streams a Windows desktop over a local network. The C++ host uses Slint. View the stream in a browser or in the C++ and Slint viewer for Android, Linux, and macOS.
 
 ![CableScreen host window while streaming](docs/cablescreen-host.png)
 
 ## Windows host
 
-Download **CableScreen-Windows-x64.exe** or **CableScreen-Windows-arm64.exe** from [GitHub Releases](https://github.com/jmazyar/cable-screen/releases) and run it. The host is a single portable executable: it needs no installer, no DLLs and no other files beside it, so it also runs from a USB drive. The matching ZIP contains the same executable plus the licenses of the statically linked libraries.
+Download **CableScreen-Windows-x64.exe** or **CableScreen-Windows-arm64.exe** from the [latest release](https://github.com/jmazyar/cable-screen/releases/latest) and run it. The host is a single portable executable: it needs no installer, no DLLs and no other files beside it, so it also runs from a USB drive. The matching ZIP contains the same executable plus the licenses of the statically linked libraries.
 
 1. Connect the host and viewer to the same trusted Wi-Fi, Ethernet, or Thunderbolt network.
 2. Select the Windows network adapter. For a test on the host itself, select **Loopback** and leave the viewer address blank.
@@ -28,7 +33,7 @@ With HTTPS enabled, the viewer URL uses the configured port (8765 by default), a
 
 ## Viewer
 
-Viewer builds in GitHub Actions are paused. Use the browser viewer or build the native viewer from source. On Linux, run **CableScreenViewer**. On macOS, open **CableScreenViewer.app**. The Android build produces a debug-signed ARM64 APK for sideload testing.
+Download the viewer for your platform from the [latest release](https://github.com/jmazyar/cable-screen/releases/latest), use the browser viewer, or build the native viewer from source. On Linux, run **CableScreenViewer**. On macOS, open **CableScreenViewer.app**. The Android build produces a debug-signed ARM64 APK for sideload testing.
 
 On Ubuntu, the Linux viewer uses the system Fontconfig and keyboard libraries. Install `libfontconfig1`, `libxkbcommon0`, and `libxkbcommon-x11-0` if they are missing.
 
@@ -66,13 +71,13 @@ cmake --install build --prefix dist
 
 On Windows, run `ctest --test-dir build --output-on-failure` for the protocol tests and `bash packaging/windows.sh dist` to confirm the executable imports only Windows system DLLs and to stage the third-party licenses. On Android, install JDK 17, Gradle 8.11, and the SDK, NDK, and CMake versions in [the Android build](android/build.gradle.kts). Add the Rust target with `rustup target add aarch64-linux-android` and run `gradle -p android assembleDebug`.
 
-## Publish a Windows release
+## Publish a release
 
-Push an unused version tag for the commit you want to ship.
+Releases are started by hand. Open [the Release workflow](https://github.com/jmazyar/cable-screen/actions/workflows/release.yml), click **Run workflow**, and fill in the form:
 
-```sh
-git tag -a v1.2.3 -m "CableScreen 1.2.3"
-git push origin v1.2.3
-```
+- **Use workflow from**: the branch whose latest commit you want to ship.
+- **tag**: an unused version tag, such as `v1.2.3`. A tag with a suffix, such as `v1.2.3-beta.1`, is published as a pre-release. The tag sets the version the apps report.
+- **mode**: **Publish release** builds, tags the commit and publishes the release with generated notes and `SHA256SUMS.txt`. **Build only** makes the files as workflow artifacts without publishing; the tag is optional there.
+- **Platforms**: tick the Windows hosts and viewers to build.
 
-Release runs build and publish the standalone Windows x64 and ARM64 host executables and their ZIPs. To fill in missing host archives for an existing tag, run **Build CableScreen** from the default branch and enter the tag in **release_tag**. [Build workflow](https://github.com/jmazyar/cable-screen/actions/workflows/desktop-build.yml)
+The run stops early if the tag is already published or points at another commit.
