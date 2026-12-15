@@ -1,8 +1,5 @@
 # CableScreen
 
-[![Latest release](https://img.shields.io/github/v/release/jmazyar/cable-screen?label=latest%20release&logo=github&sort=semver)](https://github.com/jmazyar/cable-screen/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/jmazyar/cable-screen/total?logo=github)](https://github.com/jmazyar/cable-screen/releases)
-
 **Stream your Windows desktop to another screen over a cable or local network: a portable host, viewed in a browser or a native app.**
 
 CableScreen streams a Windows desktop over a local network. The C++ host uses Slint. View the stream in a browser or in the C++ and Slint viewer for Android, Linux, and macOS.
@@ -20,6 +17,9 @@ CableScreen streams a Windows desktop over a local network. The C++ host uses Sl
 6. [Publish a release](#publish-a-release)
 
 ## Download
+
+[![Latest release](https://img.shields.io/github/v/release/jmazyar/cable-screen?label=latest%20release&logo=github&sort=semver)](https://github.com/jmazyar/cable-screen/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/jmazyar/cable-screen/total?logo=github)](https://github.com/jmazyar/cable-screen/releases)
 
 Download the file for your device from the [latest release](https://github.com/jmazyar/cable-screen/releases/latest):
 
