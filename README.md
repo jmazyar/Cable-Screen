@@ -5,21 +5,27 @@
 
 **Stream your Windows desktop to another screen over a cable or local network: a portable host, viewed in a browser or a native app.**
 
-| Platform | Download |
-| --- | --- |
-| Windows host x64 | [CableScreen-Windows-x64.exe](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Windows-x64.exe) · [ZIP](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Windows-x64.zip) |
-| Windows host ARM64 | [CableScreen-Windows-arm64.exe](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Windows-arm64.exe) · [ZIP](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Windows-arm64.zip) |
-| Viewer macOS (Apple silicon) | [CableScreen-Viewer-macOS-arm64.zip](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Viewer-macOS-arm64.zip) |
-| Viewer macOS (Intel) | [CableScreen-Viewer-macOS-x64.zip](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Viewer-macOS-x64.zip) |
-| Viewer Linux x64 | [CableScreen-Viewer-Linux-x64.tar.gz](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Viewer-Linux-x64.tar.gz) |
-| Viewer Linux ARM64 | [CableScreen-Viewer-Linux-arm64.tar.gz](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Viewer-Linux-arm64.tar.gz) |
-| Viewer Android ARM64 | [CableScreen-Viewer-Android-arm64.apk](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Viewer-Android-arm64.apk) |
-
-Any modern browser also works as a viewer, with nothing to install.
-
 CableScreen streams a Windows desktop over a local network. The C++ host uses Slint. View the stream in a browser or in the C++ and Slint viewer for Android, Linux, and macOS.
 
 ![CableScreen host window while streaming](docs/cablescreen-host.png)
+
+## Download
+
+Download the file for your device from the [latest release](https://github.com/jmazyar/cable-screen/releases/latest):
+
+| App | Platform | File |
+| --- | --- | --- |
+| Host | Windows 10 and 11 | [x64](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Windows-x64.exe) or [ARM64](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Windows-arm64.exe) |
+| Viewer | macOS | [Apple silicon](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Viewer-macOS-arm64.zip) or [Intel](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Viewer-macOS-x64.zip) |
+| Viewer | Linux | [x64](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Viewer-Linux-x64.tar.gz) or [ARM64](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Viewer-Linux-arm64.tar.gz) |
+| Viewer | Android | [ARM64](https://github.com/jmazyar/cable-screen/releases/latest/download/CableScreen-Viewer-Android-arm64.apk) |
+| Viewer | Any browser | Nothing to install: open the viewer URL the host shows |
+
+The files are unsigned:
+
+- **Windows:** if SmartScreen warns, choose **More info**, then **Run anyway**.
+- **macOS:** move the app out of Downloads first, then Control-click it and choose **Open** the first time.
+- **Android:** allow installing apps from unknown sources when asked.
 
 ## Windows host
 
