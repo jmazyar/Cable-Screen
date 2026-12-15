@@ -9,6 +9,16 @@ CableScreen streams a Windows desktop over a local network. The C++ host uses Sl
 
 ![CableScreen host window while streaming](docs/cablescreen-host.png)
 
+## Contents
+
+1. [Download](#download)
+2. [Windows host](#windows-host)
+   - [HTTPS and screen wake lock](#https-and-screen-wake-lock)
+3. [Viewer](#viewer)
+4. [Windows virtual display](#windows-virtual-display)
+5. [Build from source](#build-from-source)
+6. [Publish a release](#publish-a-release)
+
 ## Download
 
 Download the file for your device from the [latest release](https://github.com/jmazyar/cable-screen/releases/latest):
