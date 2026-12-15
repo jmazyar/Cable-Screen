@@ -1,4 +1,4 @@
-name: Release
+name: Build/Release
 
 # Started by hand from the Actions tab: pick the branch, the tag, the platforms, and
 # whether to publish a release or only build the files.
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Version tag, such as v1.1.0 or v1.1.0-beta.1. Needed to publish; without one, Build only makes a development build.
+        description: Version tag, such as v0.1, v1.1.0 or v1.1.0-beta.1. Needed to publish; without one, Build only makes a development build.
         type: string
         default: ''
       mode:
@@ -88,8 +88,8 @@ jobs:
             fi
           else
             [[ "$tag" == v* ]] || tag="v$tag"
-            if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-              echo "::error::$tag is not a version tag. Use the form v1.2.3 or v1.2.3-beta.1."
+            if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::$tag is not a version tag. Use the form v0.1, v1.2.3 or v1.2.3-beta.1."
               exit 1
             fi
           fi

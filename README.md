@@ -85,10 +85,10 @@ On Windows, run `ctest --test-dir build --output-on-failure` for the protocol te
 
 ## Publish a release
 
-Releases are started by hand. Open [the Release workflow](https://github.com/jmazyar/cable-screen/actions/workflows/release.yml), click **Run workflow**, and fill in the form:
+Releases are started by hand. Open [the Build/Release workflow](https://github.com/jmazyar/cable-screen/actions/workflows/release.yml), click **Run workflow**, and fill in the form:
 
 - **Use workflow from**: the branch whose latest commit you want to ship.
-- **tag**: an unused version tag, such as `v1.2.3`. A tag with a suffix, such as `v1.2.3-beta.1`, is published as a pre-release. The tag sets the version the apps report.
+- **tag**: an unused version tag, such as `v0.1` or `v1.2.3`. A tag with a suffix, such as `v1.2.3-beta.1`, is published as a pre-release. The tag sets the version the apps report.
 - **mode**: **Publish release** builds, tags the commit and publishes the release with generated notes and `SHA256SUMS.txt`. **Build only** makes the files as workflow artifacts without publishing; the tag is optional there.
 - **Platforms**: tick the Windows hosts and viewers to build.
 
