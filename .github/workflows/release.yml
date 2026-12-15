@@ -1,0 +1,344 @@
+name: Release
+
+# Started by hand from the Actions tab: pick the branch, the tag, the platforms, and
+# whether to publish a release or only build the files.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag, such as v1.1.0 or v1.1.0-beta.1. Needed to publish; without one, Build only makes a development build.
+        type: string
+        default: ''
+      mode:
+        description: What to do with the files
+        type: choice
+        options:
+          - Publish release
+          - Build only
+        default: Publish release
+      windows-x64:
+        description: Windows host x64
+        type: boolean
+        default: true
+      windows-arm64:
+        description: Windows host ARM64
+        type: boolean
+        default: true
+      macos-x64:
+        description: Viewer macOS x64
+        type: boolean
+        default: true
+      macos-arm64:
+        description: Viewer macOS ARM64
+        type: boolean
+        default: true
+      linux-x64:
+        description: Viewer Linux x64
+        type: boolean
+        default: true
+      linux-arm64:
+        description: Viewer Linux ARM64
+        type: boolean
+        default: true
+      android-arm64:
+        description: Viewer Android ARM64
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  # Reads the form: the tag, the version, and the platforms to build.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      windows: ${{ steps.plan.outputs.windows }}
+      viewer: ${{ steps.plan.outputs.viewer }}
+      android: ${{ steps.plan.outputs.android }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Plan the run
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          MODE: ${{ inputs.mode }}
+          WINDOWS_X64: ${{ inputs.windows-x64 }}
+          WINDOWS_ARM64: ${{ inputs.windows-arm64 }}
+          MACOS_X64: ${{ inputs.macos-x64 }}
+          MACOS_ARM64: ${{ inputs.macos-arm64 }}
+          LINUX_X64: ${{ inputs.linux-x64 }}
+          LINUX_ARM64: ${{ inputs.linux-arm64 }}
+          ANDROID_ARM64: ${{ inputs.android-arm64 }}
+        run: |
+          tag="${TAG// /}"
+          if [[ -z "$tag" ]]; then
+            if [[ "$MODE" != 'Build only' ]]; then
+              echo '::error::Enter a tag, such as v1.0.0, to publish a release.'
+              exit 1
+            fi
+          else
+            [[ "$tag" == v* ]] || tag="v$tag"
+            if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::$tag is not a version tag. Use the form v1.2.3 or v1.2.3-beta.1."
+              exit 1
+            fi
+          fi
+          if [[ "$MODE" == 'Publish release' ]]; then
+            if [[ "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" == false ]]; then
+              echo "::error::$tag is already published. Choose a new tag."
+              exit 1
+            fi
+            # A tag that already exists must point at the commit being built.
+            tagged=$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}" | tail -n 1 | cut -f 1)
+            if [[ -n "$tagged" && "$tagged" != "$GITHUB_SHA" ]]; then
+              echo "::error::$tag already exists on another commit (${tagged::7}). Choose a new tag, or run the workflow from that commit."
+              exit 1
+            fi
+          fi
+
+          windows=$(jq -nc --argjson x64 "$WINDOWS_X64" --argjson arm64 "$WINDOWS_ARM64" '{include: [
+            ({arch: "x64", runner: "windows-2022", msystem: "CLANG64", prefix: "mingw-w64-clang-x86_64", target: "x86_64-pc-windows-gnullvm"} | select($x64)),
+            ({arch: "arm64", runner: "windows-11-arm", msystem: "CLANGARM64", prefix: "mingw-w64-clang-aarch64", target: "aarch64-pc-windows-gnullvm"} | select($arm64))
+          ]}')
+          viewer=$(jq -nc \
+            --argjson mx64 "$MACOS_X64" --argjson marm64 "$MACOS_ARM64" \
+            --argjson lx64 "$LINUX_X64" --argjson larm64 "$LINUX_ARM64" '{include: [
+            ({name: "macOS-x64", runner: "macos-15-intel"} | select($mx64)),
+            ({name: "macOS-arm64", runner: "macos-15"} | select($marm64)),
+            ({name: "Linux-x64", runner: "ubuntu-24.04"} | select($lx64)),
+            ({name: "Linux-arm64", runner: "ubuntu-24.04-arm"} | select($larm64))
+          ]}')
+          count=$(jq -n --argjson w "$windows" --argjson v "$viewer" --argjson a "$ANDROID_ARM64" \
+            '($w.include | length) + ($v.include | length) + (if $a then 1 else 0 end)')
+          if [[ "$count" == 0 ]]; then
+            echo '::error::Select at least one platform.'
+            exit 1
+          fi
+          names=$(jq -rn --argjson w "$windows" --argjson v "$viewer" --argjson a "$ANDROID_ARM64" \
+            '[($w.include[] | "Windows-\(.arch)"), ($v.include[] | "Viewer-\(.name)"), (if $a then "Viewer-Android-arm64" else empty end)] | join(", ")')
+          {
+            echo "tag=$tag"
+            echo "version=${tag#v}"
+            echo "windows=$windows"
+            echo "viewer=$viewer"
+            echo "android=$ANDROID_ARM64"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### $MODE: ${tag:-development build}"
+            echo "Commit \`${GITHUB_SHA::7}\` on \`$GITHUB_REF_NAME\`. Platforms: $names."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  windows:
+    needs: plan
+    if: needs.plan.outputs.windows != '{"include":[]}'
+    timeout-minutes: 90
+    name: Windows ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.windows) }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Set version from the tag
+        if: needs.plan.outputs.version != ''
+        shell: bash
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: .github/scripts/set-version.sh "$VERSION"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.msystem }}
+          path-type: inherit
+          update: true
+          install: >-
+            ${{ matrix.prefix }}-clang
+            ${{ matrix.prefix }}-llvm
+            ${{ matrix.prefix }}-llvm-tools
+            ${{ matrix.prefix }}-cmake
+            ${{ matrix.prefix }}-ninja
+            ${{ matrix.prefix }}-openssl
+            ${{ matrix.prefix }}-libjpeg-turbo
+      - name: Build, test and stage
+        shell: msys2 {0}
+        run: |
+          set -e
+          rustc --version
+          cargo --version
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_RC_COMPILER=llvm-windres -DRust_CARGO_TARGET=${{ matrix.target }}
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+          cmake --install build --prefix dist/CableScreen --component CableScreen
+          bash packaging/windows.sh dist/CableScreen
+      - name: Check the standalone executable and archive it
+        shell: pwsh
+        run: |
+          # Run from an empty folder to prove the executable needs nothing beside it.
+          $isolated = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/isolated" -Force
+          Copy-Item 'dist/CableScreen/CableScreen.exe' $isolated
+          $process = Start-Process -FilePath "$isolated/CableScreen.exe" -ArgumentList '--version' -PassThru -Wait
+          if ($process.ExitCode -ne 0) { throw "Standalone CableScreen exited with $($process.ExitCode)" }
+          if ((Get-ChildItem 'dist/CableScreen' -Filter '*.dll' -Recurse).Count -ne 0) { throw 'Unexpected DLLs in the package.' }
+          New-Item -ItemType Directory -Force release | Out-Null
+          Copy-Item 'dist/CableScreen/CableScreen.exe' "release/CableScreen-Windows-${{ matrix.arch }}.exe"
+          Compress-Archive -Path dist/CableScreen -DestinationPath "release/CableScreen-Windows-${{ matrix.arch }}.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-Windows-${{ matrix.arch }}
+          path: release/*
+          if-no-files-found: error
+
+  desktop-viewer:
+    needs: plan
+    if: needs.plan.outputs.viewer != '{"include":[]}'
+    name: Viewer ${{ matrix.name }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.viewer) }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Set version from the tag
+        if: needs.plan.outputs.version != ''
+        shell: bash
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: .github/scripts/set-version.sh "$VERSION"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build pkg-config libfontconfig1-dev libglib2.0-dev libxkbcommon-dev libwayland-dev
+      - name: Ensure Ninja is available on macOS
+        if: runner.os == 'macOS'
+        run: command -v ninja || brew install ninja
+      - name: Build and package viewer
+        shell: bash
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 3
+          cmake --install build --prefix dist
+          mkdir -p release
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            codesign --force --sign - dist/CableScreenViewer.app
+            ditto -c -k --sequesterRsrc --keepParent dist/CableScreenViewer.app release/CableScreen-Viewer-${{ matrix.name }}.zip
+          else
+            tar -czf release/CableScreen-Viewer-${{ matrix.name }}.tar.gz -C dist CableScreenViewer
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-Viewer-${{ matrix.name }}
+          path: release/*
+          if-no-files-found: error
+
+  android-viewer:
+    needs: plan
+    if: needs.plan.outputs.android == 'true'
+    name: Viewer Android ARM64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - name: Set version from the tag
+        if: needs.plan.outputs.version != ''
+        shell: bash
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: .github/scripts/set-version.sh "$VERSION"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: ''
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11'
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          sdkmanager --version
+          sdkmanager --channel=3 'platforms;android-35' 'cmake;3.22.1' 'ndk;30.0.16248370'
+      - name: Build Android viewer APK
+        shell: bash
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/30.0.16248370"
+          gradle -p android assembleDebug
+          mkdir -p release
+          cp android/build/outputs/apk/debug/*-debug.apk release/CableScreen-Viewer-Android-arm64.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-Viewer-Android-arm64
+          path: release/*
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: [plan, windows, desktop-viewer, android-viewer]
+    # Runs when every selected build succeeded; unselected builds are skipped.
+    if: >-
+      !cancelled() && inputs.mode == 'Publish release' &&
+      needs.plan.result == 'success' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        shell: bash
+        run: |
+          tag="$TAG"
+          (cd dist && sha256sum -- * > SHA256SUMS.txt)
+          repo=(--repo "$GITHUB_REPOSITORY")
+          # Tags with a suffix, such as v1.1.0-beta.1, become pre-releases; others become
+          # the latest release.
+          kind=(--latest)
+          [[ "$tag" == *-* ]] && kind=(--prerelease --latest=false)
+
+          # Remove an unpublished leftover for this tag, such as one from an older run.
+          if gh release view "$tag" "${repo[@]}" >/dev/null 2>&1; then
+            gh release delete "$tag" "${repo[@]}" --yes
+          fi
+          # Tag the built commit, unless the tag already points at it.
+          if ! git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" >/dev/null
+          fi
+          gh release create "$tag" dist/* "${repo[@]}" --verify-tag \
+            --title "CableScreen $tag" --generate-notes "${kind[@]}"
+
+          # gh holds the release back while it uploads the files; make sure it went public.
+          if [[ "$(gh release view "$tag" "${repo[@]}" --json isDraft --jq .isDraft)" == true ]]; then
+            gh release edit "$tag" "${repo[@]}" --draft=false "${kind[@]}"
+          fi
+          read -r unpublished url < <(gh release view "$tag" "${repo[@]}" --json isDraft,url --jq '"\(.isDraft) \(.url)"')
+          if [[ "$unpublished" == true ]]; then
+            echo "::error::GitHub did not publish $tag. Open $url to check it."
+            exit 1
+          fi
+          echo "**Published**: $url" >> "$GITHUB_STEP_SUMMARY"
