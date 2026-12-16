@@ -20,6 +20,8 @@ CableScreen streams a Windows desktop over a local network. The C++ host uses Sl
 
 [![Latest release](https://img.shields.io/github/v/release/jmazyar/cable-screen?label=latest%20release&logo=github&sort=semver)](https://github.com/jmazyar/cable-screen/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/jmazyar/cable-screen/total?logo=github)](https://github.com/jmazyar/cable-screen/releases)
+[![Made with C++20](https://img.shields.io/badge/made%20with-C%2B%2B20-00599C?logo=cplusplus&logoColor=white)](https://isocpp.org/)
+[![Made with Slint](https://img.shields.io/badge/made%20with-Slint-2379F4?logo=slint&logoColor=white)](https://slint.dev/)
 
 Download the file for your device from the [latest release](https://github.com/jmazyar/cable-screen/releases/latest):
 
