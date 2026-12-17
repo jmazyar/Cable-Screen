@@ -1,10 +1,26 @@
-# CableScreen
+<p align="center">
+  <img src="assets/cablescreen.svg" width="96" alt="CableScreen icon">
+</p>
 
-**Stream your Windows desktop to another screen over a cable or local network: a portable host, viewed in a browser or a native app.**
+<h1 align="center">CableScreen</h1>
 
-CableScreen streams a Windows desktop over a local network. The C++ host uses Slint. View the stream in a browser or in the C++ and Slint viewer for Android, Linux, and macOS.
+<p align="center">
+  Stream your Windows desktop to another screen over a cable or local network.<br>
+  The host is a <b>single portable file</b>. View the stream in a browser or in the native app for Android, Linux, and macOS.
+</p>
 
-![CableScreen host window while streaming](docs/cablescreen-host.png)
+<p align="center">
+  <a href="https://github.com/jmazyar/cable-screen/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/jmazyar/cable-screen?label=release&sort=semver"></a>
+  <a href="https://github.com/jmazyar/cable-screen/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/jmazyar/cable-screen/total?label=downloads&color=brightgreen"></a>
+  <a href="https://isocpp.org/"><img alt="Built with C++20" src="https://img.shields.io/badge/built%20with-C%2B%2B20-00599C?logo=cplusplus&logoColor=white"></a>
+  <a href="https://slint.dev/"><img alt="Built with Slint" src="https://img.shields.io/badge/built%20with-Slint-2379F4?logo=slint&logoColor=white"></a>
+</p>
+
+<p align="center">
+  <a href="#download"><img src="assets/download-button.svg" height="44" alt="Download the latest version"></a>
+</p>
+
+![CableScreen host window while streaming](assets/cablescreen-host.png)
 
 ## Contents
 
@@ -17,11 +33,6 @@ CableScreen streams a Windows desktop over a local network. The C++ host uses Sl
 6. [Publish a release](#publish-a-release)
 
 ## Download
-
-[![Latest release](https://img.shields.io/github/v/release/jmazyar/cable-screen?label=latest%20release&logo=github&sort=semver)](https://github.com/jmazyar/cable-screen/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/jmazyar/cable-screen/total?logo=github)](https://github.com/jmazyar/cable-screen/releases)
-[![Made with C++20](https://img.shields.io/badge/made%20with-C%2B%2B20-00599C?logo=cplusplus&logoColor=white)](https://isocpp.org/)
-[![Made with Slint](https://img.shields.io/badge/made%20with-Slint-2379F4?logo=slint&logoColor=white)](https://slint.dev/)
 
 Download the file for your device from the [latest release](https://github.com/jmazyar/cable-screen/releases/latest):
 
