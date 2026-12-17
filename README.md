@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="#download"><img alt="Download" src="https://img.shields.io/badge/Download-2563EB?style=for-the-badge&logo=github&logoColor=white"></a>
+  <a href="#download"><img alt="Download the latest version" height="50" src="https://img.shields.io/badge/%E2%AC%87%20Download%20the%20latest%20version-16A34A?style=for-the-badge&logo=github&logoColor=white"></a>
 </p>
 
 ![CableScreen host window while streaming](assets/cablescreen-host.png)
