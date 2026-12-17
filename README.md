@@ -1,4 +1,4 @@
-<h1 align="center"><img src="assets/cablescreen.svg" width="36" align="center" alt=""> CableScreen</h1>
+<h1><img src="assets/cablescreen.svg" width="36" align="absmiddle" alt=""> CableScreen</h1>
 
 <p align="center">
   Stream your Windows desktop to another screen over a cable or local network.<br>
