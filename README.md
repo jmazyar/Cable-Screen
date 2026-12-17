@@ -1,7 +1,3 @@
-<p align="center">
-  <img src="assets/cablescreen.svg" width="96" alt="CableScreen icon">
-</p>
-
 <h1 align="center">CableScreen</h1>
 
 <p align="center">
