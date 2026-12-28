@@ -24,7 +24,11 @@ export component ViewerWindow inherits Window {
     callback key-input(string, bool, bool, bool);
 
     VerticalLayout {
-        padding: 14px;
+        // On Android the window reaches under the status and navigation bars; keep controls clear of them.
+        padding-top: 14px + root.safe-area-insets.top;
+        padding-bottom: 14px + root.safe-area-insets.bottom;
+        padding-left: 14px + root.safe-area-insets.left;
+        padding-right: 14px + root.safe-area-insets.right;
         spacing: 10px;
         LineEdit {
             text <=> root.address;

@@ -66,8 +66,15 @@ if(NOT WIN32)
             find_library(CABLESCREEN_${framework} NAMES ${framework} REQUIRED)
             target_link_libraries(CableScreenViewer PRIVATE "${CABLESCREEN_${framework}}")
         endforeach()
+        set(viewer_icon "${CMAKE_CURRENT_SOURCE_DIR}/assets/cablescreen.icns")
+        target_sources(CableScreenViewer PRIVATE "${viewer_icon}")
+        set_source_files_properties("${viewer_icon}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
         set_target_properties(CableScreenViewer PROPERTIES MACOSX_BUNDLE TRUE
-            MACOSX_BUNDLE_GUI_IDENTIFIER com.cablescreen.viewer)
+            MACOSX_BUNDLE_GUI_IDENTIFIER com.cablescreen.viewer
+            MACOSX_BUNDLE_BUNDLE_NAME "CableScreen Viewer"
+            MACOSX_BUNDLE_ICON_FILE cablescreen.icns
+            MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+            MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")
     endif()
     if(NOT ANDROID)
         install(TARGETS CableScreenViewer RUNTIME DESTINATION . BUNDLE DESTINATION .)

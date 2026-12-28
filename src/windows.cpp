@@ -525,6 +525,8 @@ public:
         changed_.notify_all();
         if (watchdog_.joinable())
             watchdog_.join();
+        if (contact_)
+            lift(true);
         reset();
     }
 
@@ -542,13 +544,20 @@ public:
         if (phase != "down" && phase != "move" && phase != "up" && phase != "cancel")
             return false;
         if (phase == "down") {
-            reset();
-            device_ = CreateSyntheticPointerDevice(type_, 1, POINTER_FEEDBACK_NONE);
+            // End a stroke the viewer never finished before starting the next one.
+            if (contact_)
+                lift(true);
+            // The device lives for the whole session: creating one per stroke delays every stroke.
+            if (!device_)
+                device_ = CreateSyntheticPointerDevice(type_, 1, POINTER_FEEDBACK_NONE);
+            if (!device_)
+                return false;
             if (!watchdog_.joinable())
                 watchdog_ = std::thread([this] { watch(); });
+        } else if (!contact_) {
+            // A late sample from a stroke that already ended or timed out: nothing to do.
+            return true;
         }
-        if (!device_)
-            return phase == "cancel" || phase == "up";
         const bool finished = phase == "up" || phase == "cancel";
         POINTER_TYPE_INFO packet{};
         packet.type = type_;
@@ -573,9 +582,14 @@ public:
             packet.touchInfo.pressure = std::lround(*pressure * 1024);
         }
         const bool injected = InjectSyntheticPointerInput(device_, &packet, 1);
-        if (finished || !injected) {
+        if (!injected) {
+            contact_ = false;
             reset();
+        } else if (finished) {
+            contact_ = false;
         } else {
+            contact_ = true;
+            last_ = packet;
             // Lift the contact if the viewer stops sending events mid-gesture.
             expiry_ = std::chrono::steady_clock::now() + std::chrono::seconds(4);
             changed_.notify_all();
@@ -584,13 +598,24 @@ public:
     }
 
 private:
+    // Ends the current contact where it last was. Call with the mutex held.
+    void lift(bool cancel)
+    {
+        auto packet = last_;
+        auto &info = type_ == PT_PEN ? packet.penInfo.pointerInfo : packet.touchInfo.pointerInfo;
+        info.pointerFlags = POINTER_FLAG_UP | (cancel ? POINTER_FLAG_CANCELED : POINTER_FLAG_NONE);
+        if (device_ && !InjectSyntheticPointerInput(device_, &packet, 1))
+            reset();
+        contact_ = false;
+    }
+
     void watch()
     {
         std::unique_lock lock(mutex_);
         while (!quit_) {
-            if (device_ && std::chrono::steady_clock::now() >= expiry_)
-                reset();
-            if (device_)
+            if (contact_ && std::chrono::steady_clock::now() >= expiry_)
+                lift(true);
+            if (contact_)
                 changed_.wait_until(lock, expiry_);
             else
                 changed_.wait(lock);
@@ -606,6 +631,8 @@ private:
 
     POINTER_INPUT_TYPE type_;
     HSYNTHETICPOINTERDEVICE device_ = nullptr;
+    POINTER_TYPE_INFO last_{};
+    bool contact_ = false;
     std::chrono::steady_clock::time_point expiry_;
     std::mutex mutex_;
     std::condition_variable changed_;
@@ -647,21 +674,42 @@ public:
 
     bool input(const char *body, std::size_t length) override {
         auto event = JsonObject::parse(body, body + length, nullptr, false);
+        std::lock_guard lock(mutex_);
+        if (!monitor_)
+            return false;
+        // Pen and touch samples arrive in batches, oldest first, so none are lost between requests.
+        if (event.is_array()) {
+            if (event.empty() || event.size() > 128)
+                return false;
+            for (auto &sample : event)
+                if (!sample.is_object() || !direct(&sample))
+                    return false;
+            return true;
+        }
         if (!event.is_object())
             return false;
         const auto *type = string_member(&event, "type");
-        std::lock_guard lock(mutex_);
-        if (!type || !monitor_)
+        if (!type)
             return false;
         const std::string_view kind = type;
-        if (kind == "pen")
-            return pen_.inject(&event, *monitor_);
-        if (kind == "touch")
-            return touch_.inject(&event, *monitor_);
+        if (kind == "pen" || kind == "touch")
+            return direct(&event);
         return kind == "key" ? key(&event) : pointer(&event, kind, *monitor_);
     }
 
 private:
+    // Call with mutex_ held.
+    bool direct(JsonObject *event)
+    {
+        const auto *type = string_member(event, "type");
+        const std::string_view kind = type ? type : "";
+        if (kind == "pen")
+            return pen_.inject(event, *monitor_);
+        if (kind == "touch")
+            return touch_.inject(event, *monitor_);
+        return false;
+    }
+
     DirectPointer pen_{PT_PEN};
     DirectPointer touch_{PT_TOUCH};
 

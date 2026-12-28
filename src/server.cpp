@@ -133,7 +133,8 @@ void Server::stop()
 void Server::configure(httplib::Server &server)
 {
     server.new_task_queue = [] { return new httplib::ThreadPool(16); };
-    server.set_payload_max_length(2048);
+    // Room for a batch of pen or touch samples.
+    server.set_payload_max_length(16 * 1024);
     server.set_keep_alive_timeout(5);
     server.set_default_headers({
         {"Cache-Control", "no-store"},

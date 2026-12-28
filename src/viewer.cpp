@@ -593,6 +593,7 @@ void run_viewer()
             connected.reset();
             viewer.disconnect();
             ui->set_audio_playing(false);
+            ui->set_audio_status("");
             ui->set_wake_status("");
             ui->set_control(false);
             ui->set_connected(false);
