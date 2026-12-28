@@ -150,14 +150,8 @@ void Server::configure(httplib::Server &server)
             error_response(response, 403, "This address is not the configured viewer IP.");
             return httplib::Server::HandlerResponse::Handled;
         }
-        if (request.method == "POST" && input_) {
-            const auto origin = request.get_header_value("Origin");
-            const bool known_origin = origin == origin_ || origin == native_origin_;
-            if (!known_origin || !token_matches(request.get_header_value("X-CableScreen-Input"), token_)) {
-                error_response(response, 403, "Input request denied.");
-                return httplib::Server::HandlerResponse::Handled;
-            }
-        }
+        // Input requests are checked in their handler, after the body is read: answering before
+        // that leaves the body unread, and Windows then resets the connection, losing the answer.
         return httplib::Server::HandlerResponse::Unhandled;
     });
 
@@ -177,7 +171,11 @@ void Server::configure(httplib::Server &server)
             response.set_content(token_, "text/plain");
         });
         server.Post("/input", [this](const httplib::Request &request, httplib::Response &response) {
-            if (request.body.empty() || !input_(request.body.data(), request.body.size()))
+            const auto origin = request.get_header_value("Origin");
+            const bool known_origin = origin == origin_ || origin == native_origin_;
+            if (!known_origin || !token_matches(request.get_header_value("X-CableScreen-Input"), token_))
+                error_response(response, 403, "Input request denied.");
+            else if (request.body.empty() || !input_(request.body.data(), request.body.size()))
                 error_response(response, 400, "Invalid input event or unavailable desktop.");
             else
                 response.status = 204;
