@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Version tag, such as v0.1, v1.1.0 or v1.1.0-beta.1. Needed to publish; without one, Build only makes a development build.
+        description: Version tag, such as v0.1, v1.1.0 or v1.1.0-beta.1. Leave empty to publish the next patch version (v1.2.3 becomes v1.2.4); Build only then makes a development build.
         type: string
         default: ''
       mode:
@@ -83,8 +83,16 @@ jobs:
           tag="${TAG// /}"
           if [[ -z "$tag" ]]; then
             if [[ "$MODE" != 'Build only' ]]; then
-              echo '::error::Enter a tag, such as v1.0.0, to publish a release.'
-              exit 1
+              # Next patch after the highest released version tag; pre-release tags are skipped.
+              latest=$(git ls-remote --tags --refs origin 'v*' | cut -f 2 | sed 's|^refs/tags/||' \
+                | grep -E '^v[0-9]+\.[0-9]+(\.[0-9]+)?$' | sort -V | tail -n 1 || true)
+              if [[ -z "$latest" ]]; then
+                tag=v0.1.0
+              else
+                IFS=. read -r major minor patch <<< "${latest#v}"
+                tag="v$major.$minor.$(( ${patch:-0} + 1 ))"
+              fi
+              echo "No tag entered: publishing $tag (latest version tag: ${latest:-none})."
             fi
           else
             [[ "$tag" == v* ]] || tag="v$tag"

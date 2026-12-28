@@ -25,8 +25,6 @@
    - [HTTPS and screen wake lock](#https-and-screen-wake-lock)
 3. [Viewer](#viewer)
 4. [Windows virtual display](#windows-virtual-display)
-5. [Build from source](#build-from-source)
-6. [Publish a release](#publish-a-release)
 
 ## Download
 
@@ -66,11 +64,11 @@ If discovery shows no candidates, enter the viewer’s IPv4 address directly. Th
 
 The browser can prevent the display from sleeping while connected when it is served over HTTPS and the viewer tab is visible. To enable HTTPS, enter a PEM certificate and matching private-key path in the host before starting the stream, or pass `--tls-cert PATH --tls-key PATH` to the command-line host. The certificate must be trusted by viewer devices and include the host IP address in its subject alternative names. Install the issuing CA or self-signed certificate in each viewer device’s trust store; do not bypass certificate warnings.
 
-With HTTPS enabled, the viewer URL uses the configured port (8765 by default), and CableScreen Viewer connects over HTTP on the next port (8766 by default); the host shows that address under the viewer URL. Allow both ports through the host firewall when using both viewer types. Without HTTPS, the browser reports that screen wake lock is unavailable; an untrusted certificate will prevent the browser from opening the page normally. Native viewer builds request the platform’s screen-awake mechanism while connected and release it on disconnect.
+With HTTPS enabled, the viewer URL uses the configured port (8765 by default), and CableScreen Viewer connects over HTTP on the next port (8766 by default); the host shows that address under the viewer URL. Allow both ports through the host firewall when using both viewer types. Without HTTPS, the browser reports that screen wake lock is unavailable; an untrusted certificate will prevent the browser from opening the page normally. The native viewer apps keep the screen awake while connected.
 
 ## Viewer
 
-Download the viewer for your platform from the [latest release](https://github.com/jmazyar/cable-screen/releases/latest), use the browser viewer, or build the native viewer from source. On Linux, run **CableScreenViewer**. On macOS, open **CableScreenViewer.app**. The Android build produces a debug-signed ARM64 APK for sideload testing.
+Download the viewer for your platform from the [latest release](https://github.com/jmazyar/cable-screen/releases/latest) or use the browser viewer. On Linux, run **CableScreenViewer**. On macOS, open **CableScreenViewer.app**. On Android, open the downloaded APK to install it.
 
 On Ubuntu, the Linux viewer uses the system Fontconfig and keyboard libraries. Install `libfontconfig1`, `libxkbcommon0`, and `libxkbcommon-x11-0` if they are missing.
 
@@ -87,36 +85,3 @@ The first time, click **Install driver** and approve the Windows prompt. CableSc
 To use your own signed CableScreen driver instead, click **Use own INF…** and choose `CableScreenVirtualDisplay.inf`. When both drivers are installed, CableScreen uses its own.
 
 For a setup with no driver at all, plug an HDMI or DisplayPort dummy plug into the host and choose **Existing display**.
-
-Build the driver from Visual Studio Developer PowerShell with Desktop development with C++ and a matching Windows SDK and WDK.
-
-```powershell
-powershell.exe -NoProfile -File .\driver\Build-Driver.ps1 -Platform x64
-```
-
-Use `-Platform ARM64` for ARM64. Submit the output for [Windows driver signing](https://learn.microsoft.com/en-us/windows-hardware/drivers/dashboard/driver-signing-offerings). The [Microsoft Public License](driver/LICENSE) applies to driver source derived from Microsoft’s IddCx sample.
-
-## Build from source
-
-Use CMake, Git, and a C++20 compiler. If Slint 1.19 is installed, point CMake at its package with `CMAKE_PREFIX_PATH`. Otherwise CMake builds Slint from source and needs Rust 1.95 or newer on the build machine.
-
-For the host, use an MSYS2 CLANG64 or CLANGARM64 shell and install the packages listed in the [Windows build workflow](.github/workflows/desktop-build.yml): Clang, LLVM, CMake, Ninja, OpenSSL and libjpeg-turbo. CMake fetches Slint, cpp-httplib and nlohmann/json, and links every library statically, so the build produces one self-contained **CableScreen.exe**. For the viewer, configure from Linux or macOS. A Linux source build also needs the Fontconfig, xkbcommon, Wayland, and GIO development libraries.
-
-```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build --parallel
-cmake --install build --prefix dist
-```
-
-On Windows, run `ctest --test-dir build --output-on-failure` for the protocol tests and `bash packaging/windows.sh dist` to confirm the executable imports only Windows system DLLs and to stage the third-party licenses. On Android, install JDK 17, Gradle 8.11, and the SDK, NDK, and CMake versions in [the Android build](android/build.gradle.kts). Add the Rust target with `rustup target add aarch64-linux-android` and run `gradle -p android assembleDebug`.
-
-## Publish a release
-
-Releases are started by hand. Open [the Build/Release workflow](https://github.com/jmazyar/cable-screen/actions/workflows/release.yml), click **Run workflow**, and fill in the form:
-
-- **Use workflow from**: the branch whose latest commit you want to ship.
-- **tag**: an unused version tag, such as `v0.1` or `v1.2.3`. A tag with a suffix, such as `v1.2.3-beta.1`, is published as a pre-release. The tag sets the version the apps report.
-- **mode**: **Publish release** builds, tags the commit and publishes the release with generated notes and `SHA256SUMS.txt`. **Build only** makes the files as workflow artifacts without publishing; the tag is optional there.
-- **Platforms**: tick the Windows hosts and viewers to build.
-
-The run stops early if the tag is already published or points at another commit.
